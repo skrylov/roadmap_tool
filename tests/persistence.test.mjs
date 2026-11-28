@@ -9,6 +9,8 @@ const { readBackup, backupLimits } = await vite.ssrLoadModule('/src/backup.ts');
 const { createExampleRoadmap } = await vite.ssrLoadModule('/src/exampleRoadmap.ts');
 const { limits } = await vite.ssrLoadModule('/src/itemDraft.ts');
 const { addDays, isWeekend, sizeDays } = await vite.ssrLoadModule('/src/calendar.ts');
+const { whenEditable } = await vite.ssrLoadModule('/src/roadmapAccess.ts');
+const { initializeRoadmap } = await vite.ssrLoadModule('/src/roadmapStartup.ts');
 
 const empty = { items: [], markers: [], includeWeekends: false, boardMode: 'Detailed', view: 'Timeline' };
 const snapshot = {
@@ -24,6 +26,28 @@ const snapshot = {
   boardMode: 'Compact',
   includeWeekends: true,
 };
+
+test('read-only startup uses sample data without reading the saved roadmap', () => {
+  const load = () => ({ snapshot });
+  const readOnly = initializeRoadmap('read-only', () => {
+    assert.fail('The read-only preview must not call the local loader');
+  });
+  assert.equal(readOnly.snapshot, undefined);
+  assert.equal(readOnly.initial.items.length, 4);
+  assert.equal(readOnly.persist, undefined);
+  const editable = initializeRoadmap('editable', load);
+  assert.equal(editable.initial, snapshot);
+  assert.equal(typeof editable.persist, 'function');
+});
+
+test('the roadmap mutation guard does not execute a read-only update', () => {
+  let current = snapshot;
+  const deleteItems = () => { current = { ...current, items: [] }; };
+  whenEditable('read-only', deleteItems);
+  assert.equal(current, snapshot);
+  whenEditable('editable', deleteItems);
+  assert.deepEqual(current.items, []);
+});
 
 test('the example roadmap round trips with its initial view, four colors, and one marker', async () => {
   const example = createExampleRoadmap(new Date(2027, 1, 28));

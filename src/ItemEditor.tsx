@@ -7,6 +7,7 @@ type Props = {
   draft: ItemDraft;
   session: number;
   editing: boolean;
+  readOnly: boolean;
   another: boolean;
   includeWeekends: boolean;
   onChange: (draft: ItemDraft) => void;
@@ -20,9 +21,10 @@ type Props = {
 };
 
 export function ItemEditor(props: Props) {
-  const { draft, editing, another, session, confirmation } = props;
+  const { draft, editing, readOnly, another, session, confirmation } = props;
   const editor = useRef<HTMLElement>(null);
   const title = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
@@ -35,12 +37,12 @@ export function ItemEditor(props: Props) {
     setMinimized(false);
     setScheduleOpen(false);
     setSubmitted(false);
-    title.current?.focus();
-  }, [session]);
+    (readOnly ? closeButton.current : title.current)?.focus();
+  }, [readOnly, session]);
 
   useEffect(() => {
-    if (!minimized) title.current?.focus();
-  }, [minimized]);
+    if (!minimized && !readOnly) title.current?.focus();
+  }, [minimized, readOnly]);
 
   useEffect(() => {
     const node = dialog.current;
@@ -53,7 +55,7 @@ export function ItemEditor(props: Props) {
   }
 
   function save() {
-    if (confirmation || minimized) return;
+    if (readOnly || confirmation || minimized) return;
     const checked = validateDraft(draft, props.includeWeekends);
     if (Object.keys(checked.errors).length) {
       setSubmitted(true);
@@ -98,16 +100,28 @@ export function ItemEditor(props: Props) {
         top: 'var(--editor-top)', right: 'auto', bottom: 'auto' } as CSSProperties : undefined}>
       <header
         onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={() => { drag.current = null; }}>
-        <strong id="item-editor-title">{editing ? 'Edit item' : 'Add item'}</strong>
+        <strong id="item-editor-title">{readOnly ? 'Item details' : editing ? 'Edit item' : 'Add item'}</strong>
         <button type="button" className="editor-icon-button" aria-label={minimized ? 'Restore editor' : 'Minimize editor'}
           title={minimized ? 'Restore editor' : 'Minimize editor'} onClick={() => setMinimized(!minimized)}>
           <EditorIcon name={minimized ? 'restore' : 'minimize'} />
         </button>
-        <button type="button" className="editor-icon-button" aria-label="Close editor" title="Close editor" onClick={props.onCancel}>
+        <button ref={closeButton} type="button" className="editor-icon-button" aria-label="Close editor" title="Close editor" onClick={props.onCancel}>
           <EditorIcon name="close" />
         </button>
       </header>
-      <form hidden={minimized} className="item-editor-form" noValidate
+      {readOnly ? !minimized && (
+        <dl className="item-editor-body item-detail-fields">
+          <div><dt>Title</dt><dd>{draft.content}</dd></div>
+          {draft.description && <div><dt>What?</dt><dd>{draft.description}</dd></div>}
+          {draft.rationale && <div><dt>Why?</dt><dd>{draft.rationale}</dd></div>}
+          <div className="editor-pair">
+            <div><dt>When?</dt><dd>{draft.category}</dd></div>
+            <div><dt>Size</dt><dd>{draft.size}</dd></div>
+          </div>
+          <div><dt>Schedule</dt><dd>{draft.start && draft.end ? summary : 'Unscheduled'}</dd></div>
+          {draft.link && <div><dt>Link</dt><dd><a href={draft.link} target="_blank" rel="noopener noreferrer">{draft.link}</a></dd></div>}
+        </dl>
+      ) : <form hidden={minimized} className="item-editor-form" noValidate
         onSubmit={(event) => { event.preventDefault(); save(); }}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
@@ -177,7 +191,7 @@ export function ItemEditor(props: Props) {
           <button type="button" onClick={props.onCancel}>Cancel</button>
           <div className="editor-primary"><button type="submit">{editing ? 'Save' : 'Create'}</button><small>Ctrl / ⌘ + Enter</small></div>
         </footer>
-      </form>
+      </form>}
       <dialog ref={dialog} aria-labelledby="item-confirmation-title"
         onCancel={(event) => { event.preventDefault(); props.onKeepEditing(); }}
         onClose={props.onKeepEditing}>

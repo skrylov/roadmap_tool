@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Marker } from './MarkerEditor';
 import { ItemEditor } from './ItemEditor';
@@ -6,9 +6,10 @@ import { makeDraft, type ItemDraft, type ItemValues } from './itemDraft';
 import type { RoadmapItem } from './prototypeItems';
 import { Board, type BoardMode } from './Board';
 import { RoadmapTimeline } from './RoadmapTimeline';
-import { createExampleRoadmap } from './exampleRoadmap';
 import { reorderItem } from './reorder';
-import { defaultRoadmapName, loadRoadmap, roadmapNameLimit, saveRoadmap, writeWarning, type RoadmapSnapshot } from './persistence';
+import { defaultRoadmapName, roadmapNameLimit, writeWarning, type RoadmapSnapshot } from './persistence';
+import { whenEditable, type RoadmapAccess } from './roadmapAccess';
+import { initializeRoadmap } from './roadmapStartup';
 import { downloadBackup } from './backup';
 import { RestoreBackupDialog } from './RestoreBackupDialog';
 import './style.css';
@@ -24,15 +25,9 @@ function normalizeOrder(items: RoadmapItem[]) {
   });
 }
 
-function App() {
-  const [startup] = useState(() => {
-    const { snapshot, warning } = loadRoadmap();
-    const initial: RoadmapSnapshot = snapshot ?? (warning ? {
-      items: [],
-      markers: [], includeWeekends: false, boardMode: 'Detailed', view: 'Timeline',
-    } : createExampleRoadmap(new Date()));
-    return { initial, snapshot, warning };
-  });
+function App({ access, startup }: { access: RoadmapAccess; startup: ReturnType<typeof initializeRoadmap> }) {
+  const editable = access === 'editable';
+  const { persist } = startup;
   const [view, setView] = useState(startup.initial.view);
   const [roadmapName, setRoadmapName] = useState(startup.initial.name ?? defaultRoadmapName);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -49,6 +44,14 @@ function App() {
   const [backupStatus, setBackupStatus] = useState('');
   const [timelineRevision, setTimelineRevision] = useState(0);
 
+  const updateItems = useCallback((update: SetStateAction<RoadmapItem[]>) => {
+    whenEditable(access, () => setItems(update));
+  }, [access]);
+
+  function updateMarkers(update: SetStateAction<Marker[]>) {
+    whenEditable(access, () => setMarkers(update));
+  }
+
   useEffect(() => {
     function dismissOutside(event: PointerEvent) {
       const menu = moreOptions.current;
@@ -59,6 +62,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!editable || !persist) return;
     const previous = lastSaved.current;
     if (!previous && startup.warning) return;
     if (previous?.items === items && previous.markers === markers && previous.includeWeekends === includeWeekends &&
@@ -66,17 +70,17 @@ function App() {
 
     const snapshot = { name: roadmapName, items, markers, includeWeekends, boardMode, view };
     try {
-      saveRoadmap(snapshot);
+      persist(snapshot);
       lastSaved.current = snapshot;
       setStorageWarning(undefined);
     } catch {
       setStorageWarning(writeWarning);
     }
-  }, [items, markers, includeWeekends, boardMode, view, roadmapName, startup.warning]);
+  }, [editable, persist, items, markers, includeWeekends, boardMode, view, roadmapName, startup.warning]);
 
   function finishRename(saveName: boolean, restoreFocus = false) {
     const name = nameDraft?.trim();
-    if (saveName && name) setRoadmapName(name);
+    if (editable && saveName && name) setRoadmapName(name);
     setNameDraft(null);
     if (restoreFocus) requestAnimationFrame(() => renameButton.current?.focus());
   }
@@ -86,7 +90,7 @@ function App() {
 
   function open(id?: string) {
     const item = items.find((entry) => entry.id === id);
-    if (id && !item) return;
+    if ((id || !editable) && !item) return;
     const draft = makeDraft(item);
     setEditor((current) => ({ id, draft, original: draft, another: false, session: (current?.session ?? 0) + 1 }));
   }
@@ -95,13 +99,14 @@ function App() {
     if (request.action === 'open') open(request.id);
     else {
       if (request.action === 'delete') {
-        setItems((current) => normalizeOrder(current.filter((item) => item.id !== editor?.id)));
+        updateItems((current) => normalizeOrder(current.filter((item) => item.id !== editor?.id)));
       }
       setEditor(null);
     }
   }
 
   function request(action: Request) {
+    if (!editable && (action.action === 'delete' || (action.action === 'open' && !action.id))) return;
     if (action.action === 'open' && editor && action.id === editor.id) return;
     if (action.action === 'delete' || (editor && JSON.stringify(editor.draft) !== JSON.stringify(editor.original))) {
       setConfirmation(action);
@@ -125,9 +130,9 @@ function App() {
   });
 
   function save(values: ItemValues) {
-    if (!editor) return;
+    if (!editable || !editor) return;
     const id = editor.id ?? crypto.randomUUID();
-    setItems((current) => {
+    updateItems((current) => {
       const previous = current.find((item) => item.id === id);
       const updated = { ...previous, ...values, id, order: previous?.order ?? 0 };
       const sameCategory = previous?.category === values.category;
@@ -161,8 +166,9 @@ function App() {
   }
 
   function restoreBackup(snapshot: RoadmapSnapshot) {
+    if (!editable || !persist) return false;
     try {
-      saveRoadmap(snapshot);
+      persist(snapshot);
     } catch {
       return false;
     }
@@ -185,13 +191,13 @@ function App() {
   }
 
   return (
-    <main className="roadmap-app" data-view={view}>
+    <main className="roadmap-app" data-view={view} data-read-only={!editable || undefined}>
       <header className="app-header">
         <div className="app-identity">
           <span className="app-brand">last_rm</span>
           <span className="app-breadcrumb-divider" aria-hidden="true">/</span>
           <h1 className="roadmap-name">
-            {nameDraft === null ? (
+            {!editable ? <span title={roadmapName}>{roadmapName}</span> : nameDraft === null ? (
               <button ref={renameButton} type="button" title={roadmapName} aria-label={`Rename roadmap: ${roadmapName}`}
                 onClick={() => setNameDraft(roadmapName)}>{roadmapName}</button>
             ) : (
@@ -208,7 +214,8 @@ function App() {
             )}
           </h1>
         </div>
-        <details ref={moreOptions} className="workspace-disclosure" onKeyDown={(event) => {
+        {!editable && <span className="roadmap-access-label">Read-only</span>}
+        {editable && <details ref={moreOptions} className="workspace-disclosure" onKeyDown={(event) => {
           if (event.key !== 'Escape' || !event.currentTarget.open) return;
           event.preventDefault();
           closeMoreOptions();
@@ -222,7 +229,7 @@ function App() {
           </summary>
           <div className="workspace-popover">
             <button className="workspace-menu-toggle" type="button" aria-pressed={includeWeekends}
-              onClick={() => setIncludeWeekends((enabled) => !enabled)}>
+              onClick={() => whenEditable(access, () => setIncludeWeekends((enabled) => !enabled))}>
               Count weekends toward duration
               {includeWeekends && (
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -239,22 +246,22 @@ function App() {
               backupInput.current?.click();
             }}>Restore backup</button>
           </div>
-        </details>
-        <button className="button-primary header-add-item" type="button" onClick={() => request({ action: 'open' })}>
+        </details>}
+        {editable && <button className="button-primary header-add-item" type="button" onClick={() => request({ action: 'open' })}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <path d="M3 8h10M8 3v10" />
           </svg>
           Add item
-        </button>
+        </button>}
       </header>
-      <input type="file" ref={backupInput} accept=".json,application/json" hidden onChange={(event) => {
+      {editable && <input type="file" ref={backupInput} accept=".json,application/json" hidden onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (file) {
           setBackupStatus('');
           setBackupFile(file);
         }
-      }} />
+      }} />}
       <div className="backup-status" role="status">{backupStatus}</div>
       {storageWarning && <p className="editor-error" role="alert">{storageWarning}</p>}
       <div className="view-tabs" role="group" aria-label="Roadmap view">
@@ -262,14 +269,15 @@ function App() {
           <button key={name} type="button" aria-pressed={view === name} onClick={() => setView(name)}>{name}</button>
         ))}
       </div>
-      <RoadmapTimeline key={timelineRevision} active={view === 'Timeline'} roadmapItems={items}
-        setRoadmapItems={setItems} includeWeekends={includeWeekends} onEdit={editItem} selectedItemId={selectedItemId}
-        markers={markers} onSaveMarker={(marker) => setMarkers((current) => current.some(({ id }) => id === marker.id)
+      <RoadmapTimeline key={timelineRevision} active={view === 'Timeline'} roadmapItems={items} editable={editable}
+        setRoadmapItems={updateItems} includeWeekends={includeWeekends} onEdit={editItem} selectedItemId={selectedItemId}
+        markers={markers} onSaveMarker={(marker) => updateMarkers((current) => current.some(({ id }) => id === marker.id)
           ? current.map((entry) => entry.id === marker.id ? marker : entry) : [...current, marker])}
-        onDeleteMarker={(id) => setMarkers((current) => current.filter((marker) => marker.id !== id))} />
+        onDeleteMarker={(id) => updateMarkers((current) => current.filter((marker) => marker.id !== id))} />
       {view === 'Board' && (
         <div className="board-view">
-          <Board mode={boardMode} onModeChange={setBoardMode} items={items} onEdit={editItem} selectedItemId={selectedItemId} onReorder={(id, destination) => setItems((current) => reorderItem(current, id, destination))} />
+          <Board editable={editable} mode={boardMode} onModeChange={setBoardMode} items={items} onEdit={editItem}
+            selectedItemId={selectedItemId} onReorder={(id, destination) => updateItems((current) => reorderItem(current, id, destination))} />
         </div>
       )}
       <footer className="app-footer">
@@ -284,7 +292,7 @@ function App() {
       {backupFile && <RestoreBackupDialog file={backupFile} onCancel={closeRestore}
         onExport={exportBackup} onRestore={restoreBackup} />}
       {editor && (
-        <ItemEditor draft={editor.draft} session={editor.session} editing={Boolean(editor.id)}
+        <ItemEditor draft={editor.draft} session={editor.session} editing={Boolean(editor.id)} readOnly={!editable}
           another={editor.another} includeWeekends={includeWeekends}
           onChange={(draft) => setEditor({ ...editor, draft })}
           onAnother={(another) => setEditor({ ...editor, another })}
@@ -301,4 +309,6 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
+  ? 'read-only' : 'editable';
+createRoot(document.getElementById('root')!).render(<App access={access} startup={initializeRoadmap(access)} />);

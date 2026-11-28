@@ -11,6 +11,7 @@ import { defaultRoadmapName, roadmapNameLimit, writeWarning, type RoadmapSnapsho
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
 import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
 import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
+import { driveProvider } from './driveProvider';
 import { downloadBackup } from './backup';
 import { RestoreBackupDialog } from './RestoreBackupDialog';
 import './style.css';
@@ -320,7 +321,8 @@ async function openSharedRoadmap(id: string | null) {
     </main>,
   );
   try {
-    const provider = import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
+    const provider = id === 'drive' ? driveProvider(location.hash)
+      : import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
     const startup = await loadSharedRoadmap(id, provider);
     root.render(<App access="read-only" startup={startup} />);
   } catch {

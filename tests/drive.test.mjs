@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const vite = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' });
+after(() => vite.close());
+const { onRequest } = await vite.ssrLoadModule('/functions/api/drive.ts');
+const { driveProvider } = await vite.ssrLoadModule('/src/driveProvider.ts');
+const { backupLimits } = await vite.ssrLoadModule('/src/backup.ts');
+
+const origin = 'https://lastrm.app';
+const endpoint = '/api/drive';
+const env = { GOOGLE_DRIVE_API_KEY: 'test-server-only-key' };
+const id = 'test_file-A';
+const resourcekey = 'test-resource_B';
+const backup = JSON.stringify({
+  version: 1, name: 'Shared test', items: [], markers: [], includeWeekends: false, boardMode: 'Detailed', view: 'Board',
+});
+
+function post(body = JSON.stringify({ id }), {
+  site = origin, path = endpoint, from = site, type = 'application/json', headers = {},
+} = {}) {
+  return new Request(site + path, {
+    method: 'POST', body, duplex: 'half', headers: { Origin: from, 'Content-Type': type, ...headers },
+  });
+}
+
+test('retrieves a valid file by fixed Drive URL without caching, with an optional resource key', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://www.googleapis.com/drive/v3/files/test_file-A?alt=media');
+    assert.equal(options.headers.get('X-Goog-Api-Key'), env.GOOGLE_DRIVE_API_KEY);
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    return new Response(backup, { headers: { 'X-Private-Header': 'do not forward' } });
+  });
+  for (const key of [undefined, resourcekey]) {
+    const response = await onRequest({ request: post(JSON.stringify({ id, resourcekey: key })), env });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.equal(response.headers.get('X-Private-Header'), null);
+    assert.equal(await response.text(), backup);
+    assert.equal(fetch.mock.calls.at(-1).arguments[1].headers.get('X-Goog-Drive-Resource-Keys'), key ? id + '/' + key : null);
+  }
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('rejects incorrect hosts, methods, origins, URLs, body types, and malformed references before fetching', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected upstream request'));
+  const get = await onRequest({ request: new Request(origin + endpoint), env });
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get('Allow'), 'POST');
+  const cases = [
+    [post(undefined, { site: 'https://last-rm.pages.dev' }), 404],
+    [post(undefined, { site: 'https://preview.last-rm.pages.dev' }), 404],
+    [post(undefined, { from: 'https://other.example' }), 403],
+    [post(undefined, { path: endpoint + '?id=test' }), 400],
+    [post(undefined, { type: 'text/plain' }), 415],
+    ...['{', 'null', '["id"]', '{"id":"../foo"}', '{"id":"file","resourcekey":"x/y"}',
+      '{"id":"file","url":"https://other.example"}'].map((body) => [post(body), 400]),
+    [post(' '.repeat(1025)), 413],
+    [post(undefined, { headers: { 'Content-Length': '1025' } }), 413],
+  ];
+  for (const [request, status] of cases) {
+    assert.equal((await onRequest({ request, env })).status, status);
+  }
+  assert.equal((await onRequest({ request: post(), env: {} })).status, 503);
+  assert.equal((await onRequest({ request: post(), env: { GOOGLE_DRIVE_API_KEY: 'misconfigured\nkey' } })).status, 503);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('bounds the Drive body even without Content-Length and sanitizes failures', async (t) => {
+  let upstream = () => new Response(env.GOOGLE_DRIVE_API_KEY + resourcekey, { status: 403 });
+  t.mock.method(globalThis, 'fetch', async () => upstream());
+  const denied = await onRequest({ request: post(), env });
+  assert.equal(denied.status, 404);
+  assert.deepEqual(await denied.json(), { error: 'Roadmap could not be accessed.' });
+  upstream = () => { throw new Error(env.GOOGLE_DRIVE_API_KEY); };
+  const failure = await onRequest({ request: post(), env });
+  assert.equal(failure.status, 502);
+  assert.deepEqual(await failure.json(), { error: 'Drive retrieval unavailable.' });
+  upstream = () => new Response('<html>not a backup</html>');
+  assert.equal((await onRequest({ request: post(), env })).status, 422);
+  upstream = () => new Response('', { headers: { 'Content-Length': String(backupLimits.bytes + 1) } });
+  assert.equal((await onRequest({ request: post(), env })).status, 413);
+  let canceled = false;
+  upstream = () => new Response(new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(1024 * 1024)); },
+    cancel() { canceled = true; },
+  }));
+  assert.equal((await onRequest({ request: post(), env })).status, 413);
+  assert.equal(canceled, true);
+});
+
+test('times out while waiting for Drive headers or reading a stalled response', async (t) => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms) => timeout(ms === 12_000 ? 5 : ms));
+  let upstream = (signal) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  t.mock.method(globalThis, 'fetch', async (_, { signal }) => upstream(signal));
+  const keepAlive = setInterval(() => {}, 50);
+  t.after(() => clearInterval(keepAlive));
+  assert.equal((await onRequest({ request: post(), env })).status, 504);
+  upstream = () => new Response(new ReadableStream({ pull() {} }));
+  assert.equal((await onRequest({ request: post(), env })).status, 504);
+});
+
+test('the viewer posts identifiers only in the body and rejects an API fallback page', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response(backup, { headers: { 'Content-Type': 'application/json' } }),
+  );
+  const provider = driveProvider('#id=' + id + '&resourcekey=' + resourcekey);
+  assert.equal(await (await provider('drive')).text(), backup);
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(path, endpoint);
+  assert.deepEqual(JSON.parse(options.body), { id, resourcekey });
+  assert.equal(options.credentials, 'omit');
+  assert.equal(options.referrerPolicy, 'no-referrer');
+  assert.equal(options.cache, 'no-store');
+  for (const hash of ['#id=test&id=repeat', '#id=bad%2Fid', '#id=test&url=other']) {
+    await assert.rejects(driveProvider(hash)('drive'), /Invalid Drive reference/);
+  }
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.mockImplementation(async () => new Response('<html>Static fallback</html>', {
+    headers: { 'Content-Type': 'text/html' },
+  }));
+  await assert.rejects(provider('drive'), /unavailable/);
+});

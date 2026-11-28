@@ -30,7 +30,7 @@ test('retrieves a valid file by fixed Drive URL without caching, with an optiona
     assert.equal(url, 'https://www.googleapis.com/drive/v3/files/test_file-A?alt=media');
     assert.equal(options.headers.get('X-Goog-Api-Key'), env.GOOGLE_DRIVE_API_KEY);
     assert.equal(options.cache, 'no-store');
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     return new Response(backup, { headers: { 'X-Private-Header': 'do not forward' } });
   });
   for (const key of [undefined, resourcekey]) {
@@ -42,6 +42,23 @@ test('retrieves a valid file by fixed Drive URL without caching, with an optiona
     assert.equal(fetch.mock.calls.at(-1).arguments[1].headers.get('X-Goog-Drive-Resource-Keys'), key ? id + '/' + key : null);
   }
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('rejects Drive redirects without requesting the redirect destination', async (t) => {
+  const destination = 'https://redirect.example/roadmap';
+  let status = 302;
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://www.googleapis.com/drive/v3/files/test_file-A?alt=media');
+    assert.equal(options.redirect, 'manual');
+    return new Response(null, { status, headers: { Location: destination } });
+  });
+  for (status of [301, 302, 303, 304, 307, 308]) {
+    const response = await onRequest({ request: post(JSON.stringify({ id, resourcekey })), env });
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get('Location'), null);
+    assert.deepEqual(await response.json(), { error: 'Drive retrieval unavailable.' });
+  }
+  assert.equal(fetch.mock.callCount(), 6);
 });
 
 test('rejects incorrect hosts, methods, origins, URLs, body types, and malformed references before fetching', async (t) => {

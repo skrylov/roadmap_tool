@@ -10,8 +10,9 @@ type Drag = { id: string; pointer: number; x: number; day: Date; moved: boolean;
 type Preview = { id: string; time: number; date: Date; dragging: boolean };
 type Editor = { marker?: Marker; anchor: HTMLElement; revision: number };
 
-export function TimelineMarkers({ active, timeline, container, toolbar, markers, onSave, onDelete }: {
+export function TimelineMarkers({ active, editable, timeline, container, toolbar, markers, onSave, onDelete }: {
   active: boolean;
+  editable: boolean;
   timeline: Timeline | null;
   container: RefObject<HTMLDivElement | null>;
   toolbar: HTMLElement | null;
@@ -186,7 +187,7 @@ export function TimelineMarkers({ active, timeline, container, toolbar, markers,
       <style>{markers.map(({ id, color }) =>
         `#timeline-view .vis-custom-time.${CSS.escape(id)} { --marker-color: ${color}; }`,
       ).join('\n')}</style>
-      {toolbar && createPortal(
+      {editable && toolbar && createPortal(
         <button className="marker-toolbar-action" type="button" ref={addButton} onClick={(event) => open(event.currentTarget)}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 14V2m0 1c4-3 6 3 10 0v7c-4 3-6-3-10 0" />
@@ -204,14 +205,21 @@ export function TimelineMarkers({ active, timeline, container, toolbar, markers,
             (geometry.end - geometry.start) * geometry.width;
           const dragging = preview?.id === marker.id && preview.dragging;
           const visible = position >= 0 && position <= geometry.width;
+          const style = { left: `${position}px`, '--marker-color': marker.color,
+            '--marker-right-space': `${geometry.width - position}px` } as CSSProperties;
+          if (!editable) return (
+            <span key={marker.id} className="marker-label" hidden={!visible} style={style}
+              title={`${marker.name}, ${dateInput(date)}`}>
+              <span className="marker-name">{marker.name}</span>
+            </span>
+          );
           return (
             <button type="button" key={marker.id} className="marker-label"
               hidden={!visible && preview?.id !== marker.id}
               aria-label={`${marker.name}, ${dateInput(date)}`}
               data-marker-dragging={dragging || undefined}
               data-marker-selected={editor?.marker?.id === marker.id || undefined}
-              style={{ left: `${position}px`, '--marker-color': marker.color,
-                '--marker-right-space': `${geometry.width - position}px` } as CSSProperties}
+              style={style}
               onPointerDown={(event) => startDrag(event, marker)}
               onPointerMove={moveDrag}
               onPointerUp={(event) => finishDrag(event, marker)}

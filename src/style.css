@@ -788,6 +788,27 @@ main {
 .app-breadcrumb-divider { color: var(--muted); }
 .app-header h1 { margin: 0; font-size: inherit; font-weight: 500; }
 .roadmap-name { min-width: 0; }
+.roadmap-name > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roadmap-access-label {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 12px;
+}
+[data-read-only] :is(.board-card-action, .roadmap-label, .vis-item.vis-range[data-id]) { cursor: pointer; }
+[data-read-only] .board-card-action { touch-action: auto; }
+[data-read-only] .marker-label { cursor: default; }
+.roadmap-bar-text[role="button"]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.item-detail-fields { margin: 0; overflow-wrap: anywhere; }
+.item-detail-fields dt { margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.item-detail-fields dd { margin: 0; white-space: pre-wrap; }
+.item-detail-fields a { color: inherit; }
 .app-header .roadmap-name button,
 .app-header .roadmap-name input {
   display: block;

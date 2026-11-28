@@ -30,6 +30,7 @@ function calendarAnimation(): TimelineAnimationOptions {
 
 type Props = {
   active: boolean;
+  editable: boolean;
   roadmapItems: RoadmapItem[];
   setRoadmapItems: Dispatch<SetStateAction<RoadmapItem[]>>;
   includeWeekends: boolean;
@@ -40,7 +41,7 @@ type Props = {
   onDeleteMarker: (id: string) => void;
 };
 
-export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, includeWeekends, onEdit, selectedItemId, markers, onSaveMarker, onDeleteMarker }: Props) {
+export function RoadmapTimeline({ active, editable, roadmapItems, setRoadmapItems, includeWeekends, onEdit, selectedItemId, markers, onSaveMarker, onDeleteMarker }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const timeline = useRef<Timeline | null>(null);
   const [markerTimeline, setMarkerTimeline] = useState<Timeline | null>(null);
@@ -94,12 +95,16 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
         text.textContent = item.content;
         text.className = 'roadmap-bar-text';
         text.dataset.truncatedText = '';
+        if (!editable && item.type !== 'background') {
+          text.tabIndex = 0;
+          text.setAttribute('role', 'button');
+        }
         return text;
       },
       margin: { axis: 4, item: 4 },
-      editable: { updateTime: true, updateGroup: false, add: false, remove: false },
+      editable: { updateTime: editable, updateGroup: false, add: false, remove: false },
       selectable: true,
-      itemsAlwaysDraggable: { item: true, range: true },
+      itemsAlwaysDraggable: { item: editable, range: editable },
       snap: null,
       moveable: true,
       zoomable: true,
@@ -146,12 +151,13 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
         text.className = 'roadmap-label-text';
         text.dataset.truncatedText = '';
         label.append(text);
-        label.draggable = true;
         label.dataset.itemId = String(group.id);
         label.tabIndex = 0;
         label.setAttribute('role', 'button');
         // Keep the timeline's gesture handler from capturing the drag source.
         label.addEventListener('pointerdown', (event) => event.stopPropagation());
+        if (!editable) return label;
+        label.draggable = true;
         label.addEventListener('dragstart', (event) => {
           if (!event.dataTransfer) return;
           clickItem.current = null;
@@ -231,9 +237,10 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
       timelineItems.current = null;
       timelineGroups.current = null;
     };
-  }, [setRoadmapItems]);
+  }, [editable, setRoadmapItems]);
 
   useEffect(() => {
+    if (!editable) return;
     timeline.current?.setOptions({
       onMoving(item, preview) {
         const original = timelineItems.current?.get(item.id);
@@ -272,7 +279,7 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
         ));
       },
     });
-  }, [includeWeekends]);
+  }, [editable, includeWeekends, setRoadmapItems]);
 
   useEffect(() => {
     if (!active) return;
@@ -417,7 +424,7 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
     const id = item?.dataset.id ?? target.closest<HTMLElement>('.roadmap-label')?.dataset.itemId;
     if (!id) return;
     clickItem.current = { id, x: event.clientX, y: event.clientY };
-    if (!item) return;
+    if (!editable || !item) return;
     barDrag.current = { id, x: event.clientX, y: event.clientY, pointerId: event.pointerId };
   }
 
@@ -440,6 +447,10 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
   }
 
   useEffect(() => {
+    // Inspection still needs the movement threshold to distinguish a click from a pan.
+    window.addEventListener('pointermove', trackBarDrag, true);
+    if (!editable) return () => window.removeEventListener('pointermove', trackBarDrag, true);
+
     function finishBarDrag(event: PointerEvent) {
       const drag = barDrag.current;
       if (!drag || event.pointerId !== drag.pointerId) return;
@@ -470,7 +481,6 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
 
     window.addEventListener('keydown', cancelBarDrag);
     window.addEventListener('dragover', trackSidebarOutside, true);
-    window.addEventListener('pointermove', trackBarDrag, true);
     window.addEventListener('pointerup', finishBarDrag, true);
     window.addEventListener('pointercancel', finishBarDrag, true);
     return () => {
@@ -480,7 +490,7 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
       window.removeEventListener('pointerup', finishBarDrag, true);
       window.removeEventListener('pointercancel', finishBarDrag, true);
     };
-  }, [roadmapItems]);
+  }, [editable, roadmapItems, setRoadmapItems]);
 
   const sidebarAction = sidebarVisible ? 'Hide item list' : 'Show item list';
 
@@ -531,13 +541,13 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
         <div ref={setMarkerToolbar} className="timeline-marker-toolbar" />
       </div>
       <TimelineMarkers active={active} timeline={markerTimeline} container={container} toolbar={markerToolbar}
-        markers={markers} onSave={onSaveMarker} onDelete={onDeleteMarker} />
+        markers={markers} editable={editable} onSave={onSaveMarker} onDelete={onDeleteMarker} />
       <div
         ref={container}
         aria-label="Roadmap timeline"
         onPointerOver={showTruncatedText}
-        onDragOverCapture={allowDrop}
-        onDropCapture={scheduleItem}
+        onDragOverCapture={editable ? allowDrop : undefined}
+        onDropCapture={editable ? scheduleItem : undefined}
         className={ghost ? 'roadmap-reordering' : undefined}
         onPointerDownCapture={startBarDrag}
         onClickCapture={(event) => {
@@ -548,7 +558,9 @@ export function RoadmapTimeline({ active, roadmapItems, setRoadmapItems, include
           if ((target?.dataset.itemId ?? target?.dataset.id) === click.id) onEdit(click.id);
         }}
         onKeyDown={(event) => {
-          const id = (event.target as HTMLElement).closest<HTMLElement>('.roadmap-label')?.dataset.itemId;
+          const target = event.target as HTMLElement;
+          const id = target.closest<HTMLElement>('.roadmap-label')?.dataset.itemId ??
+            target.closest<HTMLElement>('.vis-range[data-id]')?.dataset.id;
           if (id && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
             onEdit(id);

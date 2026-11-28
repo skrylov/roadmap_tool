@@ -44,16 +44,18 @@ function LinkLabel() {
 type Slot = { category: Category; index: number };
 const slotId = ({ category, index }: Slot) => `slot-${category}-${index}`;
 
-function Card({ item, offset, onEdit, selected, mode }: {
-  item: RoadmapItem; offset: number; onEdit: (id: string) => void; selected: boolean; mode: BoardMode;
+function Card({ item, offset, onEdit, selected, mode, editable }: {
+  item: RoadmapItem; offset: number; onEdit: (id: string) => void; selected: boolean; mode: BoardMode; editable: boolean;
 }) {
-  const { setNodeRef, setActivatorNodeRef, attributes, listeners, isDragging } = useDraggable({ id: item.id, data: { item } });
+  const { setNodeRef, setActivatorNodeRef, attributes, listeners, isDragging } = useDraggable({
+    id: item.id, data: { item }, disabled: !editable,
+  });
   return (
     <div ref={setNodeRef} className="board-card" data-mode={mode}
       style={{ '--board-item-color': item.color ?? defaultColor, transform: offset ? `translateY(${offset}px)` : undefined } as CSSProperties}
       data-item-id={item.id} data-editor-selected={selected || undefined} data-dragging={isDragging || undefined}>
       <button ref={setActivatorNodeRef} type="button" className="board-card-action"
-        {...attributes} {...listeners} onClick={() => onEdit(item.id)}>
+        {...(editable ? attributes : undefined)} {...listeners} onClick={() => onEdit(item.id)}>
         <CardContents item={item} mode={mode} />
       </button>
       {mode === 'Detailed' && item.link && (
@@ -74,13 +76,14 @@ function InsertionSlot({ category, index, disabled, offset }: Slot & { disabled:
   );
 }
 
-function Column({ category, items, source, target, step, onEdit, selectedItemId, mode }: {
+function Column({ category, items, source, target, step, onEdit, selectedItemId, mode, editable }: {
   category: Category;
   items: RoadmapItem[];
   source: RoadmapItem | undefined;
   target: Slot | null;
   step: number;
   mode: BoardMode;
+  editable: boolean;
   onEdit: (id: string) => void;
   selectedItemId?: string;
 }) {
@@ -98,13 +101,14 @@ function Column({ category, items, source, target, step, onEdit, selectedItemId,
         <Fragment key={item.id}>
           <InsertionSlot category={category} index={index}
             disabled={index === sourceIndex + 1 && sourceIndex >= 0} offset={afterSource(index) ? -step : 0} />
-          <Card mode={mode} item={item} onEdit={onEdit} selected={item.id === selectedItemId} offset={item.id === source?.id ? 0 : cardOffset(index)} />
+          <Card mode={mode} editable={editable} item={item} onEdit={onEdit} selected={item.id === selectedItemId}
+            offset={item.id === source?.id ? 0 : cardOffset(index)} />
         </Fragment>
       ))}
       <InsertionSlot category={category} index={items.length}
         disabled={items.length === sourceIndex + 1 && sourceIndex >= 0}
         offset={afterSource(items.length) ? -step : 0} />
-      {!items.length && <p className="board-empty">Drop an item here</p>}
+      {!items.length && <p className="board-empty">{editable ? 'Drop an item here' : 'No items'}</p>}
     </section>
   );
 }
@@ -184,8 +188,9 @@ function destinationFor(item: RoadmapItem, slot: Slot): Destination {
   };
 }
 
-export function Board({ items, onReorder, onEdit, selectedItemId, mode, onModeChange }: {
+export function Board({ items, onReorder, onEdit, selectedItemId, mode, onModeChange, editable }: {
   items: RoadmapItem[];
+  editable: boolean;
   mode: BoardMode;
   onModeChange: (mode: BoardMode) => void;
   onEdit: (id: string) => void;
@@ -208,7 +213,7 @@ export function Board({ items, onReorder, onEdit, selectedItemId, mode, onModeCh
           <button key={option} type="button" aria-pressed={mode === option} onClick={() => onModeChange(option)}>{option}</button>
         ))}
       </div>
-      <DndContext sensors={sensors} collisionDetection={(args) => getCollisions(args, target, drag?.step ?? 0)}
+      <DndContext sensors={editable ? sensors : []} collisionDetection={(args) => getCollisions(args, target, drag?.step ?? 0)}
       accessibility={{
         screenReaderInstructions: { draggable: 'Press Space to pick up a card. Use up and down to reorder, or left and right to change columns. Press Space to drop or Escape to cancel.' },
         announcements: {
@@ -254,7 +259,7 @@ export function Board({ items, onReorder, onEdit, selectedItemId, mode, onModeCh
         data-dragging={Boolean(drag) || undefined}
         style={{ '--board-drag-step': `${drag?.step ?? 0}px` } as CSSProperties}>
         {categories.map((category) => (
-          <Column mode={mode} key={category} category={category} onEdit={onEdit} selectedItemId={selectedItemId}
+          <Column mode={mode} editable={editable} key={category} category={category} onEdit={onEdit} selectedItemId={selectedItemId}
             items={items.filter((item) => item.category === category).sort((a, b) => a.order - b.order)}
             source={dragged} target={target} step={drag?.step ?? 0} />
         ))}

@@ -93,7 +93,7 @@ export async function onRequest({ request, env }: {
 
   try {
     const upstream = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
-      headers, cache: 'no-store', redirect: 'error', signal,
+      headers, cache: 'no-store', redirect: 'manual', signal,
     });
     if (upstream.status !== 200) {
       void upstream.body?.cancel().catch(() => {});

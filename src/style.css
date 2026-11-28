@@ -809,6 +809,28 @@ main {
 .item-detail-fields dt { margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .item-detail-fields dd { margin: 0; white-space: pre-wrap; }
 .item-detail-fields a { color: inherit; }
+.shared-roadmap-state {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.shared-roadmap-state h1 { margin: 0; font-size: 18px; }
+.shared-roadmap-state p { margin: 6px 0 0; color: var(--muted); }
+.shared-roadmap-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: shared-roadmap-spin .8s linear infinite;
+}
+@keyframes shared-roadmap-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .shared-roadmap-spinner { animation: none; }
+}
 .app-header .roadmap-name button,
 .app-header .roadmap-name input {
   display: block;

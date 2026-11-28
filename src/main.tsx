@@ -9,7 +9,8 @@ import { RoadmapTimeline } from './RoadmapTimeline';
 import { reorderItem } from './reorder';
 import { defaultRoadmapName, roadmapNameLimit, writeWarning, type RoadmapSnapshot } from './persistence';
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
-import { initializeRoadmap } from './roadmapStartup';
+import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
+import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
 import { downloadBackup } from './backup';
 import { RestoreBackupDialog } from './RestoreBackupDialog';
 import './style.css';
@@ -25,7 +26,7 @@ function normalizeOrder(items: RoadmapItem[]) {
   });
 }
 
-function App({ access, startup }: { access: RoadmapAccess; startup: ReturnType<typeof initializeRoadmap> }) {
+function App({ access, startup }: { access: RoadmapAccess; startup: RoadmapStartup }) {
   const editable = access === 'editable';
   const { persist } = startup;
   const [view, setView] = useState(startup.initial.view);
@@ -309,6 +310,35 @@ function App({ access, startup }: { access: RoadmapAccess; startup: ReturnType<t
   );
 }
 
-const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
-  ? 'read-only' : 'editable';
-createRoot(document.getElementById('root')!).render(<App access={access} startup={initializeRoadmap(access)} />);
+const root = createRoot(document.getElementById('root')!);
+const sharedId = sharedRoadmapId(location.pathname);
+
+async function openSharedRoadmap(id: string | null) {
+  root.render(
+    <main className="shared-roadmap-state">
+      <div className="shared-roadmap-spinner" role="status" aria-label="Loading shared roadmap" />
+    </main>,
+  );
+  try {
+    const provider = import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
+    const startup = await loadSharedRoadmap(id, provider);
+    root.render(<App access="read-only" startup={startup} />);
+  } catch {
+    root.render(
+      <main className="shared-roadmap-state">
+        <div role="alert">
+          <h1>Shared roadmap unavailable</h1>
+          <p>The roadmap couldn’t be accessed or its data is invalid.</p>
+        </div>
+      </main>,
+    );
+  }
+}
+
+if (sharedId !== undefined) {
+  void openSharedRoadmap(sharedId);
+} else {
+  const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
+    ? 'read-only' : 'editable';
+  root.render(<App access={access} startup={initializeRoadmap(access)} />);
+}

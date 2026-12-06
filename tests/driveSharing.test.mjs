@@ -51,6 +51,7 @@ test('AC-02–04 and AC-07: explicit connection, publication and same-file updat
   const next = controller.snapshot().publication;
   assert.equal(next.fileId, previous.fileId);
   assert.ok(next.publishedAt > previous.publishedAt);
+  assert.equal(controller.snapshot().feedback, 'Published roadmap updated.');
   const reader = recipientSharing(service, next.fileId);
   assert.equal((await reader.start()).screen, 'authenticate');
   assert.equal((await reader.connect()).initial.name, 'Updated synthetic roadmap');
@@ -94,6 +95,7 @@ test('AC-04 and AC-06: restored publication reconnects on explicit update and re
     const opened = await readBackup(result.value);
     if (error) {
       assert.match(controller.snapshot().error, error);
+      assert.equal(controller.snapshot().feedback, undefined);
       assert.equal(controller.snapshot().publication, original);
       assert.equal(opened.name, 'Shared example roadmap');
     } else {
@@ -101,6 +103,27 @@ test('AC-04 and AC-06: restored publication reconnects on explicit update and re
       assert.equal(opened.name, snapshot.name);
     }
   }
+});
+
+test('AC-06: cancelling reconnect during explicit Update retains the original publication', async (t) => {
+  const { controller, service } = makeOwner('reconnect-cancelled');
+  const authorize = t.mock.method(service, 'authorize');
+  const update = t.mock.method(service, 'update');
+  const publish = t.mock.method(service, 'publish');
+  const original = controller.snapshot().publication;
+  assert.equal(controller.snapshot().account, undefined);
+  assert.equal(authorize.mock.callCount(), 0);
+  const attempt = controller.submit(snapshot);
+  assert.equal(controller.snapshot().pending, 'Updating…');
+  assert.equal(controller.snapshot().publication, original);
+  await attempt;
+  assert.equal(authorize.mock.callCount(), 1);
+  assert.equal(update.mock.callCount(), 0);
+  assert.equal(publish.mock.callCount(), 0);
+  assert.equal(controller.snapshot().pending, undefined);
+  assert.equal(controller.snapshot().feedback, undefined);
+  assert.equal(controller.snapshot().publication, original);
+  assert.match(controller.snapshot().error, /connection cancelled/);
 });
 
 test('AC-08 and AC-09: public retrieval never authorizes, restricted retrieval tries direct before Picker', async (t) => {

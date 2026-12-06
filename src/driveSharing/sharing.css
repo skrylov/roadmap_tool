@@ -3,7 +3,7 @@
 .sharing-dialog-header h2 { margin: 0; }
 .sharing-dialog-header button, .sharing-link button { display: grid; place-items: center; }
 .sharing-secondary, .sharing-private p { color: var(--muted); }
-.sharing-private, .sharing-link, .sharing-dialog .sharing-manage {
+.sharing-private, .sharing-link, .sharing-dialog .sharing-manage, .sharing-success {
   display: flex;
   align-items: center;
   gap: var(--space);
@@ -33,6 +33,15 @@
 }
 .sharing-manage { width: 100%; text-align: start; }
 .sharing-manage svg:last-child { margin-inline-start: auto; }
+.sharing-divider { border: 0; border-top: 1px solid var(--divider); margin: 12px 0; }
+.sharing-dialog .sharing-owner-primary, .sharing-recipient .sharing-google-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space);
+}
+.sharing-owner-primary { width: 100%; }
+.sharing-google-icon, .sharing-success svg { flex: none; }
 .sharing-dialog button:disabled, .sharing-recipient button:disabled { opacity: .65; cursor: default; }
 .sharing-dialog .backup-dialog-actions { margin-top: 12px; }
 .sharing-recipient { box-sizing: border-box; padding: 24px; }

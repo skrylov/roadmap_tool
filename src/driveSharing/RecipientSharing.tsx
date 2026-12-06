@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { EditorIcon } from '../EditorIcon';
+import { GoogleIcon } from './GoogleIcon';
 import type { RoadmapSnapshot } from '../persistence';
 import type { recipientSharing, RecipientState } from './recipient';
 import { SharingDialog } from './SharingDialog';
@@ -65,8 +66,9 @@ export function RecipientSharing({ controller, onOpen, onUnavailable }: {
       {pending && <p className="backup-status" role="status">{pending}</p>}
       {needsSelection ? <button ref={selectButton} type="button" className="button-primary" disabled={Boolean(pending)}
         onClick={() => setPicker(true)}>Select roadmap</button>
-        : <button type="button" className="button-primary" disabled={Boolean(pending)}
+        : <button type="button" className={authenticate ? 'button-primary sharing-google-button' : 'button-primary'} disabled={Boolean(pending)}
           onClick={() => networkError ? void act('Retrying…', controller.retry) : void act('Connecting…', controller.connect)}>
+          {authenticate && <GoogleIcon />}
           {networkError ? 'Try again' : authenticate ? 'Continue with Google' : 'Try another Google account'}
         </button>}
     </div>

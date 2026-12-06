@@ -6,6 +6,7 @@ export type OwnerState = {
   publication?: Publication;
   pending?: 'Connecting…' | 'Publishing…' | 'Updating…';
   error?: string;
+  feedback?: 'Published roadmap updated.';
   uncertain?: boolean;
 };
 
@@ -56,7 +57,8 @@ export function ownerSharing(service: SharingService, initial: OwnerState) {
     async submit(snapshot: RoadmapSnapshot) {
       if (state.pending || state.uncertain) return;
       const previous = state.publication;
-      change({ pending: previous ? 'Updating…' : authorization ? 'Publishing…' : 'Connecting…', error: undefined });
+      change({ pending: previous ? 'Updating…' : authorization ? 'Publishing…' : 'Connecting…',
+        error: undefined, feedback: undefined });
       try {
         if (!authorization && !await connect()) return;
         // A first connection ends here. An explicit update may reconnect and continue.
@@ -64,7 +66,7 @@ export function ownerSharing(service: SharingService, initial: OwnerState) {
         const result = previous
           ? await service.update(authorization!, previous, snapshot)
           : await service.publish(authorization!, snapshot);
-        if (result.ok) change({ publication: result.value });
+        if (result.ok) change({ publication: result.value, feedback: previous ? 'Published roadmap updated.' : undefined });
         else change({ error: writeError(result.reason), uncertain: !previous && result.reason === 'uncertain' });
       } finally {
         change({ pending: undefined });

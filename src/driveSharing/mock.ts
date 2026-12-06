@@ -4,7 +4,7 @@ import type { Account, Publication, SharingService } from './service';
 
 export const ownerScenarios = [
   'not-connected', 'connected', 'published', 'restored', 'long-details', 'auth-cancelled', 'auth-failed',
-  'identity-failed', 'publish-failed', 'publish-uncertain', 'update-failed', 'wrong-account',
+  'identity-failed', 'publish-failed', 'publish-uncertain', 'reconnect-cancelled', 'update-failed', 'wrong-account',
   'inaccessible', 'deleted',
 ] as const;
 export const recipientScenarios = [
@@ -31,7 +31,7 @@ export function createSharingMock(search: string, delay = () => new Promise<void
   const publisher = ownerScenario === 'long-details' ? longOwner : owner;
   const fixture = { ...createExampleRoadmap(new Date()), name: 'Shared example roadmap' };
   let content = serializeRoadmap(fixture);
-  const restored = ['restored', 'wrong-account', 'inaccessible', 'deleted', 'update-failed', 'long-details'].includes(ownerScenario);
+  const restored = ['restored', 'reconnect-cancelled', 'wrong-account', 'inaccessible', 'deleted', 'update-failed', 'long-details'].includes(ownerScenario);
   const account = ownerScenario === 'connected' || ownerScenario === 'published' ? publisher : undefined;
   const publication: Publication | undefined = restored || ownerScenario === 'published' ? {
     fileId: ownerScenario === 'long-details' ? baseFileId + '_'.repeat(140) : baseFileId,
@@ -46,7 +46,7 @@ export function createSharingMock(search: string, delay = () => new Promise<void
     async authorize(role) {
       await delay();
       const scenario = role === 'owner' ? ownerScenario : recipientScenario;
-      if (scenario === 'auth-cancelled') return failure('cancelled');
+      if (scenario === 'auth-cancelled' || scenario === 'reconnect-cancelled') return failure('cancelled');
       if (scenario === 'auth-failed') return failure('auth-failed');
       const account = role === 'owner' ? ownerScenario === 'wrong-account' ? other : publisher
         : recipientScenario === 'wrong-account' && recipientAttempts++ === 0 ? wrongReader : reader;

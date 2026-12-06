@@ -11,7 +11,8 @@ import { defaultRoadmapName, roadmapNameLimit, writeWarning, type RoadmapSnapsho
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
 import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
 import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
-import { driveProvider } from './driveProvider';
+import { DriveAccessError, DriveNetworkError, driveProvider, driveReferenceFromFragment } from './driveProvider';
+import { driveSharingMode } from './driveSharing/flags';
 import { downloadBackup } from './backup';
 import { RestoreBackupDialog } from './RestoreBackupDialog';
 import './style.css';
@@ -27,7 +28,10 @@ function normalizeOrder(items: RoadmapItem[]) {
   });
 }
 
-function App({ access, startup }: { access: RoadmapAccess; startup: RoadmapStartup }) {
+type DevSharing = typeof import('./driveSharing/devSharing');
+declare const __DRIVE_SHARING_DEV__: boolean;
+
+function App({ access, startup, sharing }: { access: RoadmapAccess; startup: RoadmapStartup; sharing?: DevSharing }) {
   const editable = access === 'editable';
   const { persist } = startup;
   const [view, setView] = useState(startup.initial.view);
@@ -45,6 +49,8 @@ function App({ access, startup }: { access: RoadmapAccess; startup: RoadmapStart
   const [backupFile, setBackupFile] = useState<File>();
   const [backupStatus, setBackupStatus] = useState('');
   const [timelineRevision, setTimelineRevision] = useState(0);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareOwner] = useState(() => sharing?.createOwner(location.search));
 
   const updateItems = useCallback((update: SetStateAction<RoadmapItem[]>) => {
     whenEditable(access, () => setItems(update));
@@ -230,6 +236,10 @@ function App({ access, startup }: { access: RoadmapAccess; startup: RoadmapStart
             </svg>
           </summary>
           <div className="workspace-popover">
+            {sharing && <button className="workspace-menu-toggle" type="button" onClick={() => {
+              closeMoreOptions();
+              setShareOpen(true);
+            }}>Share <sharing.ShareIcon /></button>}
             <button className="workspace-menu-toggle" type="button" aria-pressed={includeWeekends}
               onClick={() => whenEditable(access, () => setIncludeWeekends((enabled) => !enabled))}>
               Count weekends toward duration
@@ -293,6 +303,12 @@ function App({ access, startup }: { access: RoadmapAccess; startup: RoadmapStart
       </footer>
       {backupFile && <RestoreBackupDialog file={backupFile} onCancel={closeRestore}
         onExport={exportBackup} onRestore={restoreBackup} />}
+      {sharing && shareOwner && shareOpen && <sharing.OwnerSharingDialog controller={shareOwner}
+        snapshot={{ name: roadmapName, items, markers, includeWeekends, boardMode, view }}
+        onClose={() => {
+          setShareOpen(false);
+          requestAnimationFrame(closeMoreOptions);
+        }} />}
       {editor && (
         <ItemEditor draft={editor.draft} session={editor.session} editing={Boolean(editor.id)} readOnly={!editable}
           another={editor.another} includeWeekends={includeWeekends}
@@ -314,33 +330,61 @@ function App({ access, startup }: { access: RoadmapAccess; startup: RoadmapStart
 const root = createRoot(document.getElementById('root')!);
 const sharedId = sharedRoadmapId(location.pathname);
 
-async function openSharedRoadmap(id: string | null) {
+function renderShared(initial: RoadmapSnapshot) {
+  root.render(<App access="read-only" startup={{ initial }} />);
+}
+
+function renderUnavailable() {
+  root.render(
+    <main className="shared-roadmap-state">
+      <div role="alert">
+        <h1>Shared roadmap unavailable</h1>
+        <p>The roadmap couldn’t be accessed or its data is invalid.</p>
+      </div>
+    </main>,
+  );
+}
+
+async function openSharedRoadmap(id: string | null, sharing?: DevSharing) {
   root.render(
     <main className="shared-roadmap-state">
       <div className="shared-roadmap-spinner" role="status" aria-label="Loading shared roadmap" />
     </main>,
   );
+  const reference = sharing && id === 'drive' ? driveReferenceFromFragment(location.hash) : null;
+  function renderRecipient(sharing: DevSharing, fileId: string, initialFailure?: 'restricted' | 'network') {
+    const { service } = sharing.createSharingMock(location.search);
+    if (initialFailure) {
+      const retrieve = service.retrieve;
+      service.retrieve = (id, auth) => auth ? retrieve(id, auth) : Promise.resolve({ ok: false, reason: initialFailure });
+    }
+    root.render(<sharing.RecipientSharing controller={sharing.recipientSharing(service, fileId)}
+      onOpen={renderShared} onUnavailable={renderUnavailable} />);
+  }
+  if (sharing && reference && sharing.isMockFile(reference.id)) {
+    renderRecipient(sharing, reference.id);
+    return;
+  }
   try {
-    const provider = id === 'drive' ? driveProvider(location.hash)
+    const provider = id === 'drive' ? driveProvider(location.hash, Boolean(reference))
       : import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
-    const startup = await loadSharedRoadmap(id, provider);
-    root.render(<App access="read-only" startup={startup} />);
-  } catch {
-    root.render(
-      <main className="shared-roadmap-state">
-        <div role="alert">
-          <h1>Shared roadmap unavailable</h1>
-          <p>The roadmap couldn’t be accessed or its data is invalid.</p>
-        </div>
-      </main>,
-    );
+    renderShared((await loadSharedRoadmap(id, provider)).initial);
+  } catch (error) {
+    if (sharing && reference && (error instanceof DriveAccessError || error instanceof DriveNetworkError)) {
+      renderRecipient(sharing, reference.id, error instanceof DriveAccessError ? 'restricted' : 'network');
+    } else renderUnavailable();
   }
 }
 
-if (sharedId !== undefined) {
-  void openSharedRoadmap(sharedId);
-} else {
-  const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
-    ? 'read-only' : 'editable';
-  root.render(<App access={access} startup={initializeRoadmap(access)} />);
+async function start() {
+  const mode = __DRIVE_SHARING_DEV__ ? driveSharingMode(location.search) : undefined;
+  const sharing = __DRIVE_SHARING_DEV__ && mode ? await import('./driveSharing/devSharing') : undefined;
+  if (sharing && mode === 'scenarios') root.render(<sharing.ScenarioSelector />);
+  else if (sharedId !== undefined) await openSharedRoadmap(sharedId, sharing);
+  else {
+    const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
+      ? 'read-only' : 'editable';
+    root.render(<App access={access} startup={initializeRoadmap(access)} sharing={access === 'editable' ? sharing : undefined} />);
+  }
 }
+void start();

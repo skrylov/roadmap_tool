@@ -1,0 +1,43 @@
+.sharing-dialog { width: min(440px, calc(100% - 32px)); }
+.sharing-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: var(--space); }
+.sharing-dialog-header h2 { margin: 0; }
+.sharing-dialog-header button, .sharing-link button { display: grid; place-items: center; }
+.sharing-secondary, .sharing-private p { color: var(--muted); }
+.sharing-private, .sharing-link, .sharing-dialog .sharing-manage {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+}
+.sharing-private {
+  align-items: start;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.sharing-private p { margin: 4px 0 0; }
+.sharing-private svg, .sharing-manage svg { flex: none; }
+.sharing-link-label { display: block; margin-top: 12px; }
+.sharing-link { margin: 4px 0 12px; }
+.sharing-link input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.sharing-manage { width: 100%; text-align: start; }
+.sharing-manage svg:last-child { margin-inline-start: auto; }
+.sharing-dialog button:disabled, .sharing-recipient button:disabled { opacity: .65; cursor: default; }
+.sharing-dialog .backup-dialog-actions { margin-top: 12px; }
+.sharing-recipient { box-sizing: border-box; padding: 24px; }
+.sharing-recipient > div { max-width: 420px; }
+.sharing-recipient button { margin-top: 16px; }
+.sharing-scenarios { max-width: 440px; margin: 24px auto; padding: 16px; }
+.sharing-scenarios form { display: grid; gap: 8px; margin-bottom: 20px; }
+.sharing-scenarios select { max-width: 100%; }

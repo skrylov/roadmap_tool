@@ -8,6 +8,7 @@ const { driveProvider, DriveAccessError, DriveNetworkError } = await vite.ssrLoa
 const { createSharingMock, mockSharedUrl } = await vite.ssrLoadModule('/src/driveSharing/mock.ts');
 const { ownerSharing } = await vite.ssrLoadModule('/src/driveSharing/owner.ts');
 const { recipientSharing } = await vite.ssrLoadModule('/src/driveSharing/recipient.ts');
+const { withPublicDriveRetrieval } = await vite.ssrLoadModule('/src/driveSharing/recipientProvider.ts');
 const { readBackup } = await vite.ssrLoadModule('/src/backup.ts');
 
 const snapshot = Object.freeze({ name: 'Synthetic roadmap', items: [], markers: [],
@@ -117,7 +118,7 @@ test('AC-08 and AC-09: public retrieval never authorizes, restricted retrieval t
   assert.equal(authorize.mock.callCount(), 1);
   assert.deepEqual(retrieve.mock.calls[1].arguments, [fileId, { accountId: 'mock-reader' }]);
   assert.equal(picker.mock.callCount(), 0);
-  assert.equal((await session.select('cancel')).screen, 'picker');
+  assert.deepEqual(await session.select('cancel'), { screen: 'picker', cancelled: true });
   assert.equal(retrieve.mock.callCount(), 2);
   const opened = await session.select('select');
   assert.equal(opened.screen, 'roadmap');
@@ -161,4 +162,51 @@ test('AC-08 and AC-10: only the endpoint access failure signals potential restri
   }
   response = () => Response.json({}, { status: 504 });
   await assert.rejects(provider('drive'), DriveNetworkError);
+});
+
+test('AC-10: retrying an initial network error reads again without authorizing', async (t) => {
+  const service = makeRecipient('initial-network');
+  const authorize = t.mock.method(service, 'authorize');
+  const retrieve = t.mock.method(service, 'retrieve');
+  const session = recipientSharing(service, fileId);
+  assert.equal((await session.start()).screen, 'network');
+  const retry = session.retry();
+  assert.equal(await session.retry(), undefined);
+  assert.equal((await retry).screen, 'network');
+  assert.equal(authorize.mock.callCount(), 0);
+  assert.deepEqual(retrieve.mock.calls.map(({ arguments: args }) => args), [[fileId, undefined], [fileId, undefined]]);
+});
+
+test('AC-10: retrying a network error after sign-in preserves authorization', async (t) => {
+  const service = makeRecipient('network');
+  const authorize = t.mock.method(service, 'authorize');
+  const retrieve = t.mock.method(service, 'retrieve');
+  const session = recipientSharing(service, fileId);
+  assert.equal((await session.start()).screen, 'authenticate');
+  assert.equal((await session.connect()).screen, 'network');
+  assert.equal((await session.retry()).screen, 'network');
+  assert.equal(authorize.mock.callCount(), 1);
+  assert.equal(retrieve.mock.callCount(), 3);
+  assert.equal(retrieve.mock.calls[2].arguments[1], retrieve.mock.calls[1].arguments[1]);
+});
+
+test('AC-10: a classified initial endpoint failure retries the provider and can open a valid roadmap', async (t) => {
+  const path = '/api/drive';
+  const endpointId = 'synthetic-endpoint-id';
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    assert.equal(url, path);
+    assert.deepEqual(JSON.parse(options.body), { id: endpointId });
+    const response = ++requests === 1 ? Response.json({}, { status: 504 })
+      : Response.json({ version: 1, ...snapshot });
+    return Promise.resolve(response);
+  });
+  const service = withPublicDriveRetrieval(makeRecipient('restricted'), driveProvider(`#id=${endpointId}`, true));
+  const authorize = t.mock.method(service, 'authorize');
+  const session = recipientSharing(service, endpointId);
+  assert.equal((await session.start()).screen, 'network');
+  assert.equal(requests, 1);
+  assert.equal((await session.retry()).initial.name, snapshot.name);
+  assert.equal(requests, 2);
+  assert.equal(authorize.mock.callCount(), 0);
 });

@@ -3,7 +3,9 @@ import type { RoadmapSnapshot } from '../persistence';
 import type { Authorization, SharingService } from './service';
 
 export type RecipientState =
-  | { screen: 'authenticate' | 'picker' | 'denied' | 'unavailable' | 'network'; feedback?: string }
+  | { screen: 'authenticate'; feedback?: string }
+  | { screen: 'picker'; cancelled?: true }
+  | { screen: 'denied' | 'unavailable' | 'network' }
   | { screen: 'invalid' }
   | { screen: 'roadmap'; initial: RoadmapSnapshot };
 
@@ -38,8 +40,10 @@ export function recipientSharing(service: SharingService, fileId: string) {
       busy = false;
     }
   }
+  const load = () => run(retrieve);
   return {
-    start: () => run(retrieve),
+    start: load,
+    retry: load,
     connect: () => run(async () => {
       authorization = undefined;
       const result = await service.authorize('recipient');
@@ -56,7 +60,7 @@ export function recipientSharing(service: SharingService, fileId: string) {
       if (!authorization || state?.screen !== 'picker') return { screen: 'authenticate' };
       const result = await service.authorizeFile(authorization, fileId, selection);
       if (result.ok) return retrieve();
-      return result.reason === 'cancelled' ? { screen: 'picker', feedback: 'Roadmap selection cancelled.' } : { screen: 'denied' };
+      return result.reason === 'cancelled' ? { screen: 'picker', cancelled: true } : { screen: 'denied' };
     }),
   };
 }

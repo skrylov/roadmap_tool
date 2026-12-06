@@ -11,7 +11,7 @@ import { defaultRoadmapName, roadmapNameLimit, writeWarning, type RoadmapSnapsho
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
 import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
 import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
-import { DriveAccessError, DriveNetworkError, driveProvider, driveReferenceFromFragment } from './driveProvider';
+import { driveProvider, driveReferenceFromFragment } from './driveProvider';
 import { driveSharingMode } from './driveSharing/flags';
 import { downloadBackup } from './backup';
 import { RestoreBackupDialog } from './RestoreBackupDialog';
@@ -352,27 +352,20 @@ async function openSharedRoadmap(id: string | null, sharing?: DevSharing) {
     </main>,
   );
   const reference = sharing && id === 'drive' ? driveReferenceFromFragment(location.hash) : null;
-  function renderRecipient(sharing: DevSharing, fileId: string, initialFailure?: 'restricted' | 'network') {
+  if (sharing && reference) {
     const { service } = sharing.createSharingMock(location.search);
-    if (initialFailure) {
-      const retrieve = service.retrieve;
-      service.retrieve = (id, auth) => auth ? retrieve(id, auth) : Promise.resolve({ ok: false, reason: initialFailure });
-    }
-    root.render(<sharing.RecipientSharing controller={sharing.recipientSharing(service, fileId)}
+    const recipientService = sharing.isMockFile(reference.id) ? service
+      : sharing.withPublicDriveRetrieval(service, driveProvider(location.hash, true));
+    root.render(<sharing.RecipientSharing controller={sharing.recipientSharing(recipientService, reference.id)}
       onOpen={renderShared} onUnavailable={renderUnavailable} />);
-  }
-  if (sharing && reference && sharing.isMockFile(reference.id)) {
-    renderRecipient(sharing, reference.id);
     return;
   }
   try {
-    const provider = id === 'drive' ? driveProvider(location.hash, Boolean(reference))
+    const provider = id === 'drive' ? driveProvider(location.hash)
       : import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
     renderShared((await loadSharedRoadmap(id, provider)).initial);
-  } catch (error) {
-    if (sharing && reference && (error instanceof DriveAccessError || error instanceof DriveNetworkError)) {
-      renderRecipient(sharing, reference.id, error instanceof DriveAccessError ? 'restricted' : 'network');
-    } else renderUnavailable();
+  } catch {
+    renderUnavailable();
   }
 }
 

@@ -36,4 +36,5 @@ Start with `npm run dev -- --host localhost --port 5173 --strictPort`. On Window
 
 - For the owner flow, connect, check that publication still requires a separate click, publish, copy the link, and update. Check that the link stays the same and the publication time advances. The **restored** scenario opens with publication details and no active mock authorization. **long-details** exercises layout, keyboard focus and the clipboard with a long URL and email.
 - For recipient selection, use **per-file**, continue with Google, open the development mock Picker, cancel, then reopen and select. Check that the resulting Board and Timeline are read-only and the editable roadmap retains its contents.
+- Use **initial-network** and **network** to verify that **Try again** retries retrieval without requesting authorization before or after a mock sign-in. After cancelling the mock Picker with Escape, check that focus returns to **Select roadmap**.
 - Run `npm run build` and serve the output with `npx vite preview`. Verify that neither query flag enables sharing or the scenario selector in the built app, and that `dist/assets` contains no mock sharing chunk.

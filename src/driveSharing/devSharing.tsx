@@ -6,6 +6,7 @@ import './sharing.css';
 export { OwnerSharingDialog } from './SharingDialog';
 export { RecipientSharing } from './RecipientSharing';
 export { recipientSharing } from './recipient';
+export { withPublicDriveRetrieval } from './recipientProvider';
 export { createSharingMock, isMockFile } from './mock';
 export const ShareIcon = () => <EditorIcon name="share" />;
 

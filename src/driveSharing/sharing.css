@@ -38,6 +38,23 @@
 .sharing-recipient { box-sizing: border-box; padding: 24px; }
 .sharing-recipient > div { max-width: 420px; }
 .sharing-recipient button { margin-top: 16px; }
+.sharing-recipient h1:focus { outline: none; }
 .sharing-scenarios { max-width: 440px; margin: 24px auto; padding: 16px; }
 .sharing-scenarios form { display: grid; gap: 8px; margin-bottom: 20px; }
 .sharing-scenarios select { max-width: 100%; }
+.sharing-recipient > div > .button-primary, .sharing-scenarios .button-primary {
+  min-height: var(--control-height);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--on-primary);
+  font: inherit;
+}
+.sharing-recipient > div > .button-primary:hover, .sharing-scenarios .button-primary:hover {
+  background: var(--primary-hover);
+}
+.sharing-recipient > div > .button-primary:focus-visible, .sharing-scenarios button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

@@ -23,7 +23,7 @@ type PickerApi = {
   DocsView: new (id: string) => DocsView;
   DocsViewMode: { LIST: string };
   ViewId: { DOCS: string };
-  Action: { PICKED: string; CANCEL: string; LOADED: string };
+  Action: { PICKED: string; CANCEL: string; ERROR: string };
   PickerBuilder: new () => PickerBuilder;
 };
 
@@ -87,7 +87,6 @@ export async function selectGoogleFile(
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
-        clearTimeout(visibleTimeout);
         signal.removeEventListener('abort', cancel);
         try {
           picker?.setVisible(false);
@@ -102,7 +101,8 @@ export async function selectGoogleFile(
         () => finish({ ok: false, reason: 'expired' }),
         Math.max(0, token.expiresAt - Date.now()),
       );
-      const visibleTimeout = setTimeout(() => finish({ ok: false, reason: 'picker-failed' }), 20_000);
+      // The SDK load callback is the readiness signal. The dialog callback
+      // reports outcomes, so a slow dialog can stay open until token expiry.
       signal.addEventListener('abort', cancel, { once: true });
       try {
         const view = new api.DocsView(api.ViewId.DOCS)
@@ -117,12 +117,9 @@ export async function selectGoogleFile(
           .setMaxItems(1)
           .addView(view)
           .setCallback((data) => {
-            if (data.action === api.Action.LOADED) {
-              clearTimeout(visibleTimeout);
-              return;
-            }
             if (data.action === api.Action.CANCEL) return cancel();
-            if (data.action !== api.Action.PICKED) return finish({ ok: false, reason: 'picker-failed' });
+            if (data.action && data.action === api.Action.ERROR) return finish({ ok: false, reason: 'picker-failed' });
+            if (data.action !== api.Action.PICKED) return;
             finish(Array.isArray(data.docs) && data.docs.length === 1 && data.docs[0]?.id === id
               ? { ok: true, value: undefined } : { ok: false, reason: 'denied' });
           })

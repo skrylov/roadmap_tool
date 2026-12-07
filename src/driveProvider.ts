@@ -8,6 +8,7 @@ export function driveReferenceFromFragment(fragment: string) {
 }
 
 export class DriveAccessError extends Error {}
+export class DriveUnavailableError extends Error {}
 export class DriveNetworkError extends Error {}
 export class DriveDataError extends Error {}
 export class DriveServiceError extends Error {}
@@ -32,9 +33,17 @@ export function driveProvider(fragment: string, classifyAccessFailure = false, n
       throw error;
     });
     const json = response.headers.get('Content-Type')?.startsWith('application/json');
-    if (classifyAccessFailure && response.status === 404 && json) {
+    if (classifyAccessFailure && (response.status === 404 || response.status === 502) && json) {
       const body = await response.json().catch(() => null);
-      if (body?.error === 'Roadmap could not be accessed.') throw new DriveAccessError('Drive roadmap unavailable');
+      if (response.status === 404 && body?.error === 'Roadmap could not be accessed.') {
+        throw new DriveAccessError('Drive roadmap unavailable');
+      }
+      if (response.status === 502 && body?.error === 'Drive network request failed.') {
+        throw new DriveNetworkError('Drive request failed');
+      }
+    }
+    if (classifyAccessFailure && response.status === 410) {
+      throw new DriveUnavailableError('Drive roadmap unavailable');
     }
     if (classifyAccessFailure && response.status === 504) {
       throw new DriveNetworkError('Drive request failed');

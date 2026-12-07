@@ -51,17 +51,26 @@ export async function onRequest({ request, env }: {
   if (resourcekey) headers.set('X-Goog-Drive-Resource-Keys', `${id}/${resourcekey}`);
   const signal = AbortSignal.timeout(12_000);
 
+  let upstream: Response;
   try {
-    const upstream = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
+    upstream = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
       headers, cache: 'no-store', redirect: 'manual', signal,
     });
+  } catch {
+    if (signal.aborted) return errorResponse(504, 'Drive retrieval timed out.');
+    return errorResponse(502, 'Drive network request failed.');
+  }
+
+  try {
     if (upstream.status !== 200) {
-      const reason = upstream.status === 403 ? await driveErrorReason(upstream, signal) : undefined;
-      if (upstream.status !== 403) void upstream.body?.cancel().catch(() => {});
-      const accessDenied = upstream.status === 403 && (!reason || [
-        'forbidden', 'insufficientFilePermissions', 'appNotAuthorizedToFile',
-      ].includes(reason));
-      return accessDenied || upstream.status === 404 || upstream.status === 410
+      const mayBeRestricted = upstream.status === 403 || upstream.status === 404;
+      const reason = mayBeRestricted ? await driveErrorReason(upstream, signal) : undefined;
+      if (!mayBeRestricted) void upstream.body?.cancel().catch(() => {});
+      if (upstream.status === 410) return errorResponse(410, 'Roadmap is no longer available.');
+      // Drive uses notFound both for missing files and for absent read access.
+      const accessDenied = upstream.status === 404 ? reason === 'notFound'
+        : upstream.status === 403 && (reason === 'insufficientFilePermissions' || reason === 'appNotAuthorizedToFile');
+      return accessDenied
         ? errorResponse(404, 'Roadmap could not be accessed.')
         : errorResponse(502, 'Drive retrieval unavailable.');
     }

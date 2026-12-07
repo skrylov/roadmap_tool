@@ -5,7 +5,10 @@ import { createServer } from 'vite';
 const vite = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' });
 after(() => vite.close());
 const { onRequest } = await vite.ssrLoadModule('/functions/api/drive.ts');
-const { driveProvider } = await vite.ssrLoadModule('/src/driveProvider.ts');
+const { driveProvider, DriveAccessError, DriveNetworkError, DriveServiceError, DriveDataError, DriveUnavailableError } =
+  await vite.ssrLoadModule('/src/driveProvider.ts');
+const { withPublicDriveRetrieval } = await vite.ssrLoadModule('/src/driveSharing/recipientProvider.ts');
+const { recipientSharing } = await vite.ssrLoadModule('/src/driveSharing/recipient.ts');
 const { backupLimits } = await vite.ssrLoadModule('/src/backup.ts');
 
 const origin = 'https://lastrm.app';
@@ -88,13 +91,13 @@ test('rejects incorrect hosts, methods, origins, URLs, body types, and malformed
 test('bounds the Drive body even without Content-Length and sanitizes failures', async (t) => {
   let upstream = () => new Response(env.GOOGLE_DRIVE_API_KEY + resourcekey, { status: 403 });
   t.mock.method(globalThis, 'fetch', async () => upstream());
-  const denied = await onRequest({ request: post(), env });
-  assert.equal(denied.status, 404);
-  assert.deepEqual(await denied.json(), { error: 'Roadmap could not be accessed.' });
+  const unclassified = await onRequest({ request: post(), env });
+  assert.equal(unclassified.status, 502);
+  assert.deepEqual(await unclassified.json(), { error: 'Drive retrieval unavailable.' });
   upstream = () => { throw new Error(env.GOOGLE_DRIVE_API_KEY); };
   const failure = await onRequest({ request: post(), env });
   assert.equal(failure.status, 502);
-  assert.deepEqual(await failure.json(), { error: 'Drive retrieval unavailable.' });
+  assert.deepEqual(await failure.json(), { error: 'Drive network request failed.' });
   upstream = () => new Response('<html>not a backup</html>');
   assert.equal((await onRequest({ request: post(), env })).status, 422);
   upstream = () => new Response('', { headers: { 'Content-Length': String(backupLimits.bytes + 1) } });
@@ -157,4 +160,51 @@ test('reports quota and API key failures separately from possible restricted Dri
   }
   reason = 'insufficientFilePermissions';
   assert.equal((await onRequest({ request: post(), env })).status, 404);
+});
+
+test('AC-01 and AC-09: public handler and provider offer authorization only for recognized access failures', async (t) => {
+  const upstreamError = (reason, status = 403) => Response.json({
+    error: { errors: [{ reason }] },
+  }, { status });
+  const cases = [
+    ['restricted file', () => upstreamError('insufficientFilePermissions'), 404, DriveAccessError, 'authenticate'],
+    ['possibly private file', () => upstreamError('notFound', 404), 404, DriveAccessError, 'authenticate'],
+    ['missing reason', () => upstreamError(undefined), 502, DriveServiceError, 'service'],
+    ['non-string reason', () => upstreamError({ reason: 'insufficientFilePermissions' }), 502, DriveServiceError, 'service'],
+    ['malformed JSON', () => new Response('{', { status: 403 }), 502, DriveServiceError, 'service'],
+    ['malformed ErrorInfo', () => Response.json({
+      error: { errors: [{ reason: 'insufficientFilePermissions' }], details: [
+        { '@type': 'type.googleapis.com/google.rpc.ErrorInfo' },
+      ] },
+    }, { status: 403 }), 502, DriveServiceError, 'service'],
+    ['unrelated 403', () => upstreamError('rateLimitExceeded'), 502, DriveServiceError, 'service'],
+    ['generic 403', () => upstreamError('forbidden'), 502, DriveServiceError, 'service'],
+    ['unclassified 404', () => new Response(null, { status: 404 }), 502, DriveServiceError, 'service'],
+    ['known gone', () => new Response(null, { status: 410 }), 410, DriveUnavailableError, 'unavailable'],
+    ['upstream rejection', () => { throw new TypeError('synthetic transport failure'); }, 502, DriveNetworkError, 'network'],
+    ['upstream HTTP 503', () => new Response(null, { status: 503 }), 502, DriveServiceError, 'service'],
+    ['invalid backup', () => new Response('{}'), 422, DriveDataError, 'invalid'],
+  ];
+  let upstream;
+  let endpointStatus;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === endpoint) {
+      const request = post(options.body);
+      const response = await onRequest({ request, env });
+      endpointStatus = response.status;
+      return response;
+    }
+    assert.equal(url, 'https://www.googleapis.com/drive/v3/files/test_file-A?alt=media');
+    return upstream();
+  });
+  const provider = driveProvider('#id=' + id, true);
+  const service = withPublicDriveRetrieval({
+    authorize() { assert.fail('OAuth must wait for an explicit action'); },
+  }, provider);
+  for (const [label, response, status, error, screen] of cases) {
+    upstream = response;
+    await assert.rejects(provider(id), error, label);
+    assert.equal(endpointStatus, status, label);
+    assert.equal((await recipientSharing(service, id).start()).screen, screen, label);
+  }
 });

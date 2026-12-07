@@ -137,7 +137,8 @@ test('AC-07: late authorization, retrieval and selection cannot progress an abor
   }
 });
 
-test('AC-04: Picker uses one exact-ID view and rejects extra or wrong IDs; abort disposes it', async (t) => {
+test('AC-04 and AC-09: slow Picker stays open without a readiness event and disposes on completion', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   let callback;
   let disposed = 0;
   let visible = false;
@@ -160,7 +161,7 @@ test('AC-04: Picker uses one exact-ID view and rejects extra or wrong IDs; abort
   }
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
     google: { picker: { DocsView, DocsViewMode: { LIST: 'list' }, ViewId: { DOCS: 'docs' },
-      Action: { PICKED: 'picked', CANCEL: 'cancel', LOADED: 'loaded' }, PickerBuilder } },
+      Action: { PICKED: 'picked', CANCEL: 'cancel', ERROR: 'error' }, PickerBuilder } },
   } });
   Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('http://localhost:5173') });
   t.after(() => { delete globalThis.window; delete globalThis.location; });
@@ -176,6 +177,7 @@ test('AC-04: Picker uses one exact-ID view and rejects extra or wrong IDs; abort
     const navigation = new AbortController();
     const selection = selectGoogleFile(config, reference.id, token('synthetic'), navigation.signal);
     await Promise.resolve();
+    t.mock.timers.tick(25_000);
     assert.equal(visible, true);
     assert.equal(ids, reference.id);
     if (data) callback(data);
@@ -183,6 +185,35 @@ test('AC-04: Picker uses one exact-ID view and rejects extra or wrong IDs; abort
     assert.equal((await selection).reason, reason);
     assert.equal(visible, false);
   }
-  assert.equal(views, 6);
+
+  const { signal } = new AbortController();
+  const expiring = selectGoogleFile(config, reference.id, token('synthetic'), signal);
+  await Promise.resolve();
+  t.mock.timers.tick(59_999);
+  assert.equal(visible, true);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await expiring, { ok: false, reason: 'expired' });
+  assert.equal(visible, false);
+  assert.equal(views, 7);
   assert.equal(disposed, views);
+});
+
+test('AC-09: Picker SDK readiness still has a bounded timeout before the dialog opens', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const remove = t.mock.fn();
+  const load = t.mock.fn();
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { gapi: { load } } });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    createElement() { return { remove }; },
+  } });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+
+  const { signal } = new AbortController();
+  const selection = selectGoogleFile(config, reference.id, token('synthetic'), signal);
+  assert.equal(load.mock.callCount(), 1);
+  t.mock.timers.tick(14_999);
+  assert.equal(remove.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await selection, { ok: false, reason: 'picker-failed' });
+  assert.equal(remove.mock.callCount(), 1);
 });

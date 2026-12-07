@@ -34,7 +34,15 @@ The browser delegates Drive retrieval to the server-side function in `functions/
 
 The existing API-key-based retrieval path and origin checks do not authenticate individual viewers or establish their Google account permissions.
 
-The Vite development server can load a separate mock sharing UI and service from `src/driveSharing/`. The owner flow keeps its association and published snapshot in page memory. Preset scenarios simulate reopening with an existing association. The recipient flow tries retrieval before offering per-file selection, and validates returned snapshots through the existing backup reader. Mock links opened on a new page resolve to a synthetic fixture. The workspace storage and Pages Function are independent of these simulations.
+The Vite development server can load a separate mock sharing UI and service from `src/driveSharing/`. The mock owner flow keeps its association and published snapshot in page memory. Preset scenarios simulate reopening with an existing association. The recipient flow tries retrieval before offering per-file selection, and validates returned snapshots through the existing backup reader. Mock links opened on a new page resolve to a synthetic fixture. The workspace storage and Pages Function are independent of these simulations.
+
+## Drive owner publishing
+
+When `VITE_DRIVE_SHARING_ENABLED=true` and all browser Google configuration is complete, the editable workspace can load the owner publishing module. It uses Google Identity Services with `drive.file` and reads the publisher email and stable Drive permission ID through `about.get`. OAuth popups start from an explicit action. Access tokens stay in the page session. Real recipient authorization remains a future increment.
+
+The publication record uses the separate `little-roadmap-drive-publication` localStorage key. It is bound to the workspace revision, browser origin, OAuth client ID and project number. The Picker key is required configuration, but changing it alone does not affect owner authorization. A successful restore changes the workspace revision in the same storage write as the roadmap, making any previous association or attempt unusable. The portable roadmap serializer carries neither the revision nor the publication record.
+
+A browser lock serializes publication writes and backup restoration across tabs. Before sending a write, the app records its target and a unique operation identifier. An uncertain create is checked by its preallocated Drive ID and can only retry with that ID. A matching remote operation marker allows recovery after a lost response or failed local confirmation. For an uncertain update, subsequent actions check that marker before proceeding. If Drive cannot confirm it, the app preserves the last confirmed state and blocks another upload to avoid overwriting an unresolved write.
 
 ## Deployment
 

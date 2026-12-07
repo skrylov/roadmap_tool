@@ -32,6 +32,25 @@
   text-overflow: ellipsis;
 }
 .sharing-manage { width: 100%; text-align: start; }
+a.sharing-manage {
+  box-sizing: border-box;
+  min-height: var(--control-height);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+a.sharing-manage:hover { background: var(--hover); }
+a.sharing-manage:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sharing-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .sharing-manage svg:last-child { margin-inline-start: auto; }
 .sharing-divider { border: 0; border-top: 1px solid var(--divider); margin: 12px 0; }
 .sharing-dialog .sharing-owner-primary, .sharing-recipient .sharing-google-button {

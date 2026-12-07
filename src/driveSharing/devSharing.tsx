@@ -1,14 +1,20 @@
-import { EditorIcon } from '../EditorIcon';
 import { createSharingMock, mockSharedUrl, ownerScenarios, recipientScenarios } from './mock';
 import { ownerSharing } from './owner';
 import './sharing.css';
 
-export { OwnerSharingDialog } from './SharingDialog';
+import { OwnerSharingDialog as OwnerDialog } from './SharingDialog';
+import type { ComponentProps } from 'react';
+
+export function OwnerSharingDialog(props: Omit<ComponentProps<typeof OwnerDialog>, 'preview'>) {
+  return <OwnerDialog {...props} preview={{
+    sharedUrl: ({ fileId }) => mockSharedUrl(location.origin, fileId),
+    manageFeedback: 'Manage access is simulated in this development preview.',
+  }} />;
+}
 export { RecipientSharing } from './RecipientSharing';
 export { recipientSharing } from './recipient';
 export { withPublicDriveRetrieval } from './recipientProvider';
 export { createSharingMock, isMockFile } from './mock';
-export const ShareIcon = () => <EditorIcon name="share" />;
 
 export function createOwner(search: string) {
   const { service, account, publication } = createSharingMock(search);

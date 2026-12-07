@@ -5,6 +5,7 @@ import { normalizeLink } from './itemDraft';
 import { categories, type RoadmapItem } from './prototypeItems';
 
 export const storageKey = 'little-roadmap';
+export const publicationLock = 'lastrm-drive-publication';
 const version = 1;
 export const defaultRoadmapName = 'Roadmap';
 export const roadmapNameLimit = 80;
@@ -141,6 +142,24 @@ export function loadRoadmap(): { snapshot?: RoadmapSnapshot; warning?: string } 
   }
 }
 
-export function saveRoadmap(snapshot: RoadmapSnapshot) {
-  window.localStorage.setItem(storageKey, serializeRoadmap(snapshot));
+export function workspaceRevision(storage: Storage) {
+  const raw = storage.getItem(storageKey);
+  if (!raw) return '';
+  try {
+    const revision = JSON.parse(raw)?.workspaceRevision;
+    return typeof revision === 'string' ? revision : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveRoadmap(snapshot: RoadmapSnapshot, restore = false) {
+  const storage = window.localStorage;
+  // A restore changes the local workspace identity in the same write as the
+  // roadmap. Portable backups still use serializeRoadmap on its own.
+  const revision = restore ? crypto.getRandomValues(new Uint32Array(4)).join('-') : workspaceRevision(storage);
+  const document = serializeRoadmap(snapshot);
+  storage.setItem(storageKey, revision
+    ? JSON.stringify({ ...JSON.parse(document), workspaceRevision: revision })
+    : document);
 }

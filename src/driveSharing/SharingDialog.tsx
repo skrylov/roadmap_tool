@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { EditorIcon } from '../EditorIcon';
 import { GoogleIcon } from './GoogleIcon';
 import type { RoadmapSnapshot } from '../persistence';
-import { mockSharedUrl } from './mock';
+import type { Publication } from './service';
 import type { ownerSharing } from './owner';
 import './sharing.css';
 
@@ -26,21 +26,32 @@ export function SharingDialog({ title, children, onClose }: {
   </dialog>;
 }
 
-export function OwnerSharingDialog({ controller, snapshot, onClose }: {
+export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
   controller: ReturnType<typeof ownerSharing>; snapshot: RoadmapSnapshot; onClose: () => void;
+  preview?: { sharedUrl: (publication: Publication) => string; manageFeedback: string };
 }) {
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const { account, publication, pending, error, uncertain } = state;
   const needsConnection = !account && !publication;
   const [feedback, setFeedback] = useState('');
   const [clipboardError, setClipboardError] = useState('');
-  const url = publication ? mockSharedUrl(location.origin, publication.fileId) : '';
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const fragment = publication ? new URLSearchParams({ id: publication.fileId }) : undefined;
+  if (publication?.resourcekey) fragment?.set('resourcekey', publication.resourcekey);
+  const url = publication ? preview?.sharedUrl(publication) ?? `${location.origin}/shared/drive#${fragment}` : '';
+  const manageUrl = publication ? `https://drive.google.com/file/d/${publication.fileId}/view` +
+    (publication.resourcekey ? `?resourcekey=${publication.resourcekey}` : '') : '';
   async function copy() {
     setFeedback('');
     setClipboardError('');
+    clearTimeout(copyTimer.current);
+    setCopied(false);
     try {
       await navigator.clipboard.writeText(url);
-      setFeedback('Link copied.');
+      setCopied(true);
+      copyTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       setClipboardError("Couldn't copy the link. Select the shared link to copy it manually.");
     }
@@ -54,15 +65,18 @@ export function OwnerSharingDialog({ controller, snapshot, onClose }: {
       <div className="sharing-link">
         <input id="sharing-url" type="url" readOnly value={url} onFocus={(event) => event.currentTarget.select()} />
         <button type="button" aria-label="Copy shared link" title="Copy shared link" onClick={() => void copy()}>
-          <EditorIcon name="copy" />
+          <EditorIcon name={copied ? 'success' : 'copy'} />
         </button>
       </div>
-      <button className="sharing-manage" type="button" onClick={() => {
+      <span className="sharing-announcement" role="status">{copied && 'Link copied.'}</span>
+      {preview ? <button className="sharing-manage" type="button" onClick={() => {
         setClipboardError('');
-        setFeedback('Manage access is simulated in this development preview.');
+        setFeedback(preview.manageFeedback);
       }}>
         <EditorIcon name="access" /> Manage access in Google Drive <EditorIcon name="external" />
-      </button>
+      </button> : <a className="sharing-manage" href={manageUrl} target="_blank" rel="noopener noreferrer">
+        <EditorIcon name="access" /> Manage access in Google Drive <EditorIcon name="external" />
+      </a>}
       <hr className="sharing-divider" />
       <p className="sharing-secondary">Changes to your local roadmap are not published automatically.</p>
     </> : account ? <>
@@ -77,7 +91,7 @@ export function OwnerSharingDialog({ controller, snapshot, onClose }: {
     {(error || clipboardError) && <p className="editor-error" role="alert">{error ?? clipboardError}</p>}
     <div className="backup-status" role="status">{pending ?? (feedback || state.feedback)}</div>
     <div className="backup-dialog-actions">
-      <button className="button-primary sharing-owner-primary" type="button" disabled={Boolean(pending || uncertain)}
+      <button className="button-primary sharing-owner-primary" type="button" disabled={Boolean(pending || state.blocked || (uncertain && preview))}
         onClick={() => {
           setFeedback('');
           setClipboardError('');

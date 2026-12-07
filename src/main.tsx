@@ -7,13 +7,15 @@ import type { RoadmapItem } from './prototypeItems';
 import { Board, type BoardMode } from './Board';
 import { RoadmapTimeline } from './RoadmapTimeline';
 import { reorderItem } from './reorder';
-import { defaultRoadmapName, roadmapNameLimit, writeWarning, type RoadmapSnapshot } from './persistence';
+import { defaultRoadmapName, publicationLock, roadmapNameLimit, writeWarning, type RoadmapSnapshot } from './persistence';
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
 import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
 import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
 import { driveProvider, driveReferenceFromFragment } from './driveProvider';
 import { driveSharingMode } from './driveSharing/flags';
 import { downloadBackup } from './backup';
+import { EditorIcon } from './EditorIcon';
+import type { DriveOwnerConfig } from './driveSharing/realSharing';
 import { RestoreBackupDialog } from './RestoreBackupDialog';
 import './style.css';
 
@@ -30,8 +32,13 @@ function normalizeOrder(items: RoadmapItem[]) {
 
 type DevSharing = typeof import('./driveSharing/devSharing');
 declare const __DRIVE_SHARING_DEV__: boolean;
+declare const __DRIVE_OWNER_CONFIG__: DriveOwnerConfig | null;
+type OwnerUI = Pick<typeof import('./driveSharing/realSharing'), 'OwnerSharingDialog'> & {
+  createOwner: () => ReturnType<DevSharing['createOwner']>;
+  persistent?: boolean;
+};
 
-function App({ access, startup, sharing }: { access: RoadmapAccess; startup: RoadmapStartup; sharing?: DevSharing }) {
+function App({ access, startup, sharing }: { access: RoadmapAccess; startup: RoadmapStartup; sharing?: OwnerUI }) {
   const editable = access === 'editable';
   const { persist } = startup;
   const [view, setView] = useState(startup.initial.view);
@@ -50,7 +57,7 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
   const [backupStatus, setBackupStatus] = useState('');
   const [timelineRevision, setTimelineRevision] = useState(0);
   const [shareOpen, setShareOpen] = useState(false);
-  const [shareOwner] = useState(() => sharing?.createOwner(location.search));
+  const [shareOwner, setShareOwner] = useState(() => sharing?.createOwner());
 
   const updateItems = useCallback((update: SetStateAction<RoadmapItem[]>) => {
     whenEditable(access, () => setItems(update));
@@ -173,13 +180,18 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
     requestAnimationFrame(closeMoreOptions);
   }
 
-  function restoreBackup(snapshot: RoadmapSnapshot) {
+  async function restoreBackup(snapshot: RoadmapSnapshot) {
     if (!editable || !persist) return false;
     try {
-      persist(snapshot);
+      if (navigator.locks) {
+        await navigator.locks.request(publicationLock, () => persist(snapshot, true));
+      } else {
+        persist(snapshot, true);
+      }
     } catch {
       return false;
     }
+    if (sharing?.persistent) setShareOwner(sharing.createOwner());
     lastSaved.current = snapshot;
     setRoadmapName(snapshot.name ?? defaultRoadmapName);
     setItems(snapshot.items);
@@ -239,7 +251,7 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
             {sharing && <button className="workspace-menu-toggle" type="button" onClick={() => {
               closeMoreOptions();
               setShareOpen(true);
-            }}>Share <sharing.ShareIcon /></button>}
+            }}>Share <EditorIcon name="share" /></button>}
             <button className="workspace-menu-toggle" type="button" aria-pressed={includeWeekends}
               onClick={() => whenEditable(access, () => setIncludeWeekends((enabled) => !enabled))}>
               Count weekends toward duration
@@ -377,7 +389,17 @@ async function start() {
   else {
     const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
       ? 'read-only' : 'editable';
-    root.render(<App access={access} startup={initializeRoadmap(access)} sharing={access === 'editable' ? sharing : undefined} />);
+    let ownerUI: OwnerUI | undefined;
+    if (access === 'editable') {
+      if (sharing) {
+        ownerUI = { ...sharing, createOwner: () => sharing.createOwner(location.search) };
+      } else if (__DRIVE_OWNER_CONFIG__ && (!__DRIVE_SHARING_DEV__ || location.origin === 'http://localhost:5173')) {
+        const config = __DRIVE_OWNER_CONFIG__;
+        const real = await import('./driveSharing/realSharing');
+        ownerUI = { ...real, createOwner: () => real.createOwner(config), persistent: true };
+      }
+    }
+    root.render(<App access={access} startup={initializeRoadmap(access)} sharing={ownerUI} />);
   }
 }
 void start();

@@ -35,10 +35,19 @@ function googleWindow() {
 }
 
 let loading: Promise<PickerApi> | undefined;
+function readyPicker() {
+  const api = googleWindow().google?.picker;
+  if (typeof api?.DocsView === 'function' && typeof api.PickerBuilder === 'function' &&
+    typeof api.DocsViewMode?.LIST === 'string' && typeof api.ViewId?.DOCS === 'string' &&
+    typeof api.Action?.PICKED === 'string' && typeof api.Action.CANCEL === 'string' &&
+    typeof api.Action.ERROR === 'string') return api;
+}
+
 function loadPicker() {
-  const ready = googleWindow().google?.picker;
+  if (loading) return loading;
+  const ready = readyPicker();
   if (ready) return Promise.resolve(ready);
-  return loading ??= new Promise<PickerApi>((resolve, reject) => {
+  return loading = new Promise<PickerApi>((resolve, reject) => {
     const script = document.createElement('script');
     const fail = () => {
       clearTimeout(timeout);
@@ -50,7 +59,7 @@ function loadPicker() {
       try {
         googleWindow().gapi?.load('picker', {
           callback() {
-            const api = googleWindow().google?.picker;
+            const api = readyPicker();
             if (!api) return fail();
             clearTimeout(timeout);
             resolve(api);

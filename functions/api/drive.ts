@@ -1,5 +1,5 @@
 import { driveErrorReason } from '../../src/driveError';
-import { BodyTooLarge, readLimited } from '../../src/readLimited';
+import { BodyReadError, BodyTooLarge, readLimited } from '../../src/readLimited';
 import { backupLimits, readBackup } from '../../src/backup';
 import { parseDriveReference } from '../../src/driveReference';
 
@@ -84,6 +84,7 @@ export async function onRequest({ request, env }: {
     return new Response(bytes, { headers: responseHeaders });
   } catch (error) {
     if (signal.aborted) return errorResponse(504, 'Drive retrieval timed out.');
+    if (error instanceof BodyReadError) return errorResponse(502, 'Drive network request failed.');
     if (error instanceof BodyTooLarge) return errorResponse(413, 'Roadmap is too large.');
     return errorResponse(502, 'Drive retrieval unavailable.');
   }

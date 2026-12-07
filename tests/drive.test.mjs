@@ -147,41 +147,69 @@ test('the viewer posts identifiers only in the body and rejects an API fallback 
   await assert.rejects(provider('drive'), /unavailable/);
 });
 
-test('reports quota and API key failures separately from possible restricted Drive files', async (t) => {
-  let reason = 'rateLimitExceeded';
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
-    error: { errors: [{ reason: 'forbidden' }], details: [
-      { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason },
-    ] },
-  }, { status: 403 }));
-  for (const serviceFailure of ['rateLimitExceeded', 'API_KEY_SERVICE_BLOCKED']) {
-    reason = serviceFailure;
-    assert.equal((await onRequest({ request: post(), env })).status, 502);
-  }
-  reason = 'insufficientFilePermissions';
-  assert.equal((await onRequest({ request: post(), env })).status, 404);
-});
-
 test('AC-01 and AC-09: public handler and provider offer authorization only for recognized access failures', async (t) => {
-  const upstreamError = (reason, status = 403) => Response.json({
-    error: { errors: [{ reason }] },
-  }, { status });
+  const upstreamError = (reason, status = 403, domain = 'global') =>
+    Response.json({ error: { code: status, errors: [{ domain, reason }] } }, { status });
+  const errorWithDetails = (legacy, detail) => Response.json({
+    error: { code: 403, errors: [legacy], details: [detail] },
+  }, { status: 403 });
+  const errorInfo = { '@type': 'type.googleapis.com/google.rpc.ErrorInfo' };
+  const restricted = { domain: 'global', reason: 'appNotAuthorizedToFile' };
+  const quota = { domain: 'usageLimits', reason: 'rateLimitExceeded' };
+  function resetResponse(status, payload) {
+    let first = true;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (first) {
+          first = false;
+          controller.enqueue(new TextEncoder().encode(payload));
+        } else {
+          controller.error(new TypeError('synthetic connection reset'));
+        }
+      },
+    }), { status, headers: { 'Content-Type': 'application/json' } });
+  }
   const cases = [
     ['restricted file', () => upstreamError('insufficientFilePermissions'), 404, DriveAccessError, 'authenticate'],
+    ['documented file grant', () => upstreamError(restricted.reason), 404, DriveAccessError, 'authenticate'],
     ['possibly private file', () => upstreamError('notFound', 404), 404, DriveAccessError, 'authenticate'],
     ['missing reason', () => upstreamError(undefined), 502, DriveServiceError, 'service'],
     ['non-string reason', () => upstreamError({ reason: 'insufficientFilePermissions' }), 502, DriveServiceError, 'service'],
     ['malformed JSON', () => new Response('{', { status: 403 }), 502, DriveServiceError, 'service'],
-    ['malformed ErrorInfo', () => Response.json({
-      error: { errors: [{ reason: 'insufficientFilePermissions' }], details: [
-        { '@type': 'type.googleapis.com/google.rpc.ErrorInfo' },
-      ] },
+    ['missing legacy domain', () => Response.json({
+      error: { errors: [{ reason: restricted.reason }] },
     }, { status: 403 }), 502, DriveServiceError, 'service'],
-    ['unrelated 403', () => upstreamError('rateLimitExceeded'), 502, DriveServiceError, 'service'],
+    ['wrong legacy domain', () => upstreamError(restricted.reason, 403, 'usageLimits'), 502, DriveServiceError, 'service'],
+    ['malformed ErrorInfo', () => errorWithDetails(restricted, {
+      ...errorInfo, domain: 'drive.googleapis.com', reason: 'appNotAuthorizedToFile',
+    }), 502, DriveServiceError, 'service'],
+    ['ErrorInfo missing domain', () => errorWithDetails(restricted, {
+      ...errorInfo, reason: 'APP_NOT_AUTHORIZED_TO_FILE',
+    }), 502, DriveServiceError, 'service'],
+    ['reported quota conflict', () => errorWithDetails(quota, {
+      ...errorInfo, reason: 'appNotAuthorizedToFile',
+    }), 502, DriveServiceError, 'service'],
+    ['well-formed typed reason conflicts with legacy quota', () => errorWithDetails(quota, {
+      ...errorInfo, domain: 'drive.googleapis.com', reason: 'APP_NOT_AUTHORIZED_TO_FILE',
+    }), 502, DriveServiceError, 'service'],
+    ['legacy grant conflicts with typed infrastructure error', () => errorWithDetails(restricted, {
+      ...errorInfo, domain: 'googleapis.com', reason: 'API_KEY_SERVICE_BLOCKED',
+    }), 502, DriveServiceError, 'service'],
+    ['legacy grant conflicts with quota detail', () => errorWithDetails(restricted, {
+      '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{}],
+    }), 502, DriveServiceError, 'service'],
+    ['legacy grant conflicts with RPC status', () => Response.json({
+      error: { code: 403, status: 'RESOURCE_EXHAUSTED', errors: [restricted] },
+    }, { status: 403 }), 502, DriveServiceError, 'service'],
+    ['unrelated 403', () => upstreamError(quota.reason, 403, quota.domain), 502, DriveServiceError, 'service'],
     ['generic 403', () => upstreamError('forbidden'), 502, DriveServiceError, 'service'],
     ['unclassified 404', () => new Response(null, { status: 404 }), 502, DriveServiceError, 'service'],
     ['known gone', () => new Response(null, { status: 410 }), 410, DriveUnavailableError, 'unavailable'],
     ['upstream rejection', () => { throw new TypeError('synthetic transport failure'); }, 502, DriveNetworkError, 'network'],
+    ['reset after successful headers', () => resetResponse(200, backup), 502, DriveNetworkError, 'network'],
+    ['reset after 403 headers', () => resetResponse(403, JSON.stringify({
+      error: { code: 403, errors: [restricted] },
+    })), 502, DriveNetworkError, 'network'],
     ['upstream HTTP 503', () => new Response(null, { status: 503 }), 502, DriveServiceError, 'service'],
     ['invalid backup', () => new Response('{}'), 422, DriveDataError, 'invalid'],
   ];

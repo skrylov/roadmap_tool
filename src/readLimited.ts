@@ -1,4 +1,5 @@
 export class BodyTooLarge extends Error {}
+export class BodyReadError extends Error {}
 
 export async function readLimited(message: Request | Response, limit: number, signal: AbortSignal) {
   const stream = message.body;
@@ -16,7 +17,9 @@ export async function readLimited(message: Request | Response, limit: number, si
   try {
     signal.throwIfAborted();
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(() => {
+        throw new BodyReadError('Body stream interrupted');
+      });
       signal.throwIfAborted();
       if (done) break;
       size += value.byteLength;

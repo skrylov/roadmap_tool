@@ -14,7 +14,7 @@ const snapshot = { version: 1, name: 'Synthetic roadmap', items: [], markers: []
   includeWeekends: false, boardMode: 'Detailed', view: 'Board' };
 const token = (value) => ({ value, expiresAt: Date.now() + 60_000 });
 const success = (value) => ({ ok: true, value });
-const error = (status, reason) => Response.json({ error: { errors: [{ reason }] } }, { status });
+const error = (status, reason) => Response.json({ error: { code: status, errors: [{ domain: 'global', reason }] } }, { status });
 
 test('AC-02?06: exact-file grants, fresh tokens, account ACL and revocation in a synthetic Drive model', async () => {
   let shared = true;
@@ -137,17 +137,12 @@ test('AC-07: late authorization, retrieval and selection cannot progress an abor
   }
 });
 
-test('AC-04 and AC-09: slow Picker stays open without a readiness event and disposes on completion', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  let callback;
-  let disposed = 0;
-  let visible = false;
-  let ids;
-  let views = 0;
+function pickerFixture() {
+  const state = { disposed: 0, visible: false, views: 0 };
   class DocsView {
     setMode() { return this; }
     setIncludeFolders(include) { assert.equal(include, false); return this; }
-    setFileIds(value) { ids = value; return this; }
+    setFileIds(value) { state.ids = value; return this; }
   }
   class PickerBuilder {
     setDeveloperKey(key) { assert.equal(key, config.pickerKey); return this; }
@@ -155,13 +150,25 @@ test('AC-04 and AC-09: slow Picker stays open without a readiness event and disp
     setOAuthToken(value) { assert.equal(value, 'synthetic'); return this; }
     setOrigin(origin) { assert.equal(origin, 'http://localhost:5173'); return this; }
     setMaxItems(count) { assert.equal(count, 1); return this; }
-    addView(view) { assert.ok(view instanceof DocsView); views++; return this; }
-    setCallback(next) { callback = next; return this; }
-    build() { return { setVisible(value) { visible = value; }, dispose() { disposed++; } }; }
+    addView(view) { assert.ok(view instanceof DocsView); state.views++; return this; }
+    setCallback(next) { state.callback = next; return this; }
+    build() {
+      return {
+        setVisible(value) { state.visible = value; },
+        dispose() { state.disposed++; },
+      };
+    }
   }
+  const api = { DocsView, DocsViewMode: { LIST: 'list' }, ViewId: { DOCS: 'docs' },
+    Action: { PICKED: 'picked', CANCEL: 'cancel', ERROR: 'error' }, PickerBuilder };
+  return { api, state };
+}
+
+test('AC-04 and AC-09: slow Picker stays open without a readiness event and disposes on completion', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { api, state } = pickerFixture();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
-    google: { picker: { DocsView, DocsViewMode: { LIST: 'list' }, ViewId: { DOCS: 'docs' },
-      Action: { PICKED: 'picked', CANCEL: 'cancel', ERROR: 'error' }, PickerBuilder } },
+    google: { picker: api },
   } });
   Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('http://localhost:5173') });
   t.after(() => { delete globalThis.window; delete globalThis.location; });
@@ -178,24 +185,63 @@ test('AC-04 and AC-09: slow Picker stays open without a readiness event and disp
     const selection = selectGoogleFile(config, reference.id, token('synthetic'), navigation.signal);
     await Promise.resolve();
     t.mock.timers.tick(25_000);
-    assert.equal(visible, true);
-    assert.equal(ids, reference.id);
-    if (data) callback(data);
+    assert.equal(state.visible, true);
+    assert.equal(state.ids, reference.id);
+    if (data) state.callback(data);
     else navigation.abort();
     assert.equal((await selection).reason, reason);
-    assert.equal(visible, false);
+    assert.equal(state.visible, false);
   }
 
   const { signal } = new AbortController();
   const expiring = selectGoogleFile(config, reference.id, token('synthetic'), signal);
   await Promise.resolve();
   t.mock.timers.tick(59_999);
-  assert.equal(visible, true);
+  assert.equal(state.visible, true);
   t.mock.timers.tick(1);
   assert.deepEqual(await expiring, { ok: false, reason: 'expired' });
-  assert.equal(visible, false);
-  assert.equal(views, 7);
-  assert.equal(disposed, views);
+  assert.equal(state.visible, false);
+  assert.equal(state.views, 7);
+  assert.equal(state.disposed, state.views);
+});
+
+test('AC-04 and AC-09: a new route waits for the shared SDK callback through partial namespace publication', async (t) => {
+  const { api, state } = pickerFixture();
+  const load = t.mock.fn();
+  const google = {};
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { google, gapi: { load } } });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    createElement() { return { remove() {} }; },
+  } });
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('http://localhost:5173') });
+  t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.location; });
+
+  const oldRoute = new AbortController();
+  const older = selectGoogleFile(config, 'old-file', token('synthetic'), oldRoute.signal);
+  assert.equal(load.mock.callCount(), 1);
+  const [, loader] = load.mock.calls[0].arguments;
+  google.picker = { DocsView: api.DocsView };
+  oldRoute.abort();
+
+  const newRoute = new AbortController();
+  let result;
+  const newer = selectGoogleFile(config, reference.id, token('synthetic'), newRoute.signal)
+    .then((value) => { result = value; return value; });
+  google.picker = api;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(result, undefined);
+  assert.equal(state.visible, false);
+  assert.equal(load.mock.callCount(), 1);
+
+  loader.callback();
+  assert.deepEqual(await older, { ok: false, reason: 'cancelled' });
+  assert.equal(state.visible, true);
+  assert.equal(state.views, 1);
+  assert.equal(state.ids, reference.id);
+  state.callback({ action: api.Action.PICKED, docs: [{ id: reference.id }] });
+  assert.deepEqual(await newer, success(undefined));
+  assert.equal(state.visible, false);
+  assert.equal(state.disposed, 1);
 });
 
 test('AC-09: Picker SDK readiness still has a bounded timeout before the dialog opens', async (t) => {

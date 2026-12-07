@@ -34,6 +34,8 @@ The browser delegates Drive retrieval to the server-side function in `functions/
 
 The existing API-key-based retrieval path and origin checks do not authenticate individual viewers or establish their Google account permissions.
 
+The Vite development server can load a separate mock sharing UI and service from `src/driveSharing/`. The owner flow keeps its association and published snapshot in page memory. Preset scenarios simulate reopening with an existing association. The recipient flow tries retrieval before offering per-file selection, and validates returned snapshots through the existing backup reader. Mock links opened on a new page resolve to a synthetic fixture. The workspace storage and Pages Function are independent of these simulations.
+
 ## Deployment
 
 The application is hosted on Cloudflare Pages with a Pages Function for Drive retrieval. Vite produces the static build. Repository-side routing and response-header configuration are in `public/_routes.json` and `public/_headers`.

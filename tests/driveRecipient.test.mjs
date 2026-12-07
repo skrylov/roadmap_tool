@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 const vite = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' });
 after(() => vite.close());
 const { googleDriveRecipient } = await vite.ssrLoadModule('/src/driveSharing/realRecipient.tsx');
+const { RecipientActions } = await vite.ssrLoadModule('/src/driveSharing/RecipientSharing.tsx');
 const { recipientSharing } = await vite.ssrLoadModule('/src/driveSharing/recipient.ts');
 const { selectGoogleFile } = await vite.ssrLoadModule('/src/driveSharing/googlePicker.ts');
 
@@ -33,7 +35,7 @@ test('AC-02?06: exact-file grants, fresh tokens, account ACL and revocation in a
     assert.equal(options.cache, 'no-store');
     assert.equal(options.redirect, 'error');
     if (revoked) return error(401);
-    if (!shared || account !== 'recipient') return error(404);
+    if (!shared || account !== 'recipient') return error(404, 'notFound');
     return granted ? Response.json(snapshot) : error(403, 'appNotAuthorizedToFile');
   };
   const select = async (_config, id) => {
@@ -89,7 +91,7 @@ test('AC-03 and AC-09: distinguishes expiry, service, network and invalid conten
     [async () => error(403, 'rateLimitExceeded'), 'service'],
     [async () => error(503), 'service'],
     [async () => error(403, 'insufficientFilePermissions'), 'denied'],
-    [async () => error(410), 'denied'],
+    [async () => error(410), 'unavailable'],
     [async () => { throw new TypeError('fetch failure'); }, 'network'],
   ];
   for (const [fetchDrive, screen] of cases) {
@@ -102,7 +104,85 @@ test('AC-03 and AC-09: distinguishes expiry, service, network and invalid conten
   const service = googleDriveRecipient(config, reference, signal, {
     async request() { return success({ value: 'expired', expiresAt: 0 }); },
   }, () => assert.fail('Expired tokens must not reach Drive'));
-  assert.match((await recipientSharing(service, reference.id, signal).connect()).feedback, /expired/);
+  assert.match((await recipientSharing(service, reference.id, signal, { screen: 'authenticate' }).connect()).feedback, /expired/);
+});
+
+test('AC-04 and AC-09: signed-in 404 requires a documented Drive notFound envelope for Picker', async (t) => {
+  const cases = [
+    ['broken body', () => {
+      let first = true;
+      return new Response(new ReadableStream({
+        pull(stream) {
+          if (first) {
+            first = false;
+            stream.enqueue(new TextEncoder().encode('{"error":'));
+          } else {
+            stream.error(new TypeError('synthetic connection reset'));
+          }
+        },
+      }), { status: 404 });
+    }, 'network'],
+    ['invalid JSON', () => new Response('{', { status: 404 }), 'service'],
+    ['empty response', () => new Response(null, { status: 404 }), 'service'],
+    ['missing reason', () => Response.json({ error: { code: 404 } }, { status: 404 }), 'service'],
+    ['invalid reason shape', () => error(404, { reason: 'notFound' }), 'service'],
+    ['missing domain', () => Response.json({ error: { errors: [{ reason: 'notFound' }] } }, { status: 404 }), 'service'],
+    ['quota error', () => Response.json({ error: { errors: [
+      { domain: 'usageLimits', reason: 'rateLimitExceeded' },
+    ] } }, { status: 404 }), 'service'],
+    ['wrong HTTP status for reason', () => error(404, 'appNotAuthorizedToFile'), 'service'],
+    ['documented notFound', () => error(404, 'notFound'), 'picker'],
+  ];
+  for (const [label, response, screen] of cases) {
+    const navigation = new AbortController();
+    const pick = t.mock.fn(async (_config, id) => {
+      assert.equal(id, reference.id);
+      return success(undefined);
+    });
+    const service = googleDriveRecipient(config, reference, navigation.signal, {
+      async request() { return success(token('synthetic')); },
+    }, async () => response(), pick);
+    const controller = recipientSharing(service, reference.id, navigation.signal, { screen: 'authenticate' });
+    assert.equal((await controller.connect()).screen, screen, label);
+    assert.equal(pick.mock.callCount(), 0, label);
+    if (screen === 'picker') assert.equal((await controller.select('select')).screen, 'denied', label);
+    assert.equal(pick.mock.callCount(), screen === 'picker' ? 1 : 0, label);
+  }
+});
+
+test('AC-09: network and service buttons retry the same session, while a denied account can switch', async (t) => {
+  const cases = [
+    [() => { throw new TypeError('synthetic connection reset'); }, 'network'],
+    [() => error(503), 'service'],
+    [() => error(410), 'unavailable'],
+    [() => error(403, 'insufficientFilePermissions'), 'denied'],
+  ];
+  for (const [failure, screen] of cases) {
+    const authorize = t.mock.fn(async () => success(token('synthetic')));
+    const fetchDrive = t.mock.fn(async () => failure());
+    const { signal } = new AbortController();
+    const service = googleDriveRecipient(config, reference, signal, { request: authorize }, fetchDrive);
+    const controller = recipientSharing(service, reference.id, signal, { screen: 'authenticate' });
+    assert.equal((await controller.connect()).screen, screen);
+    fetchDrive.mock.mockImplementation(async () => Response.json(snapshot));
+    const actions = RecipientActions({
+      screen, disabled: false, onSelect: () => assert.fail('Unexpected Picker action'),
+      onRetry: controller.retry, onConnect: controller.connect,
+    });
+    const markup = renderToStaticMarkup(actions);
+    assert.equal((markup.match(/<button\b/g) ?? []).length, 1);
+    if (screen === 'denied') {
+      assert.match(markup, /Try another Google account/);
+    } else {
+      assert.match(markup, /Try again/);
+      assert.doesNotMatch(markup, /Google account|Continue with Google/);
+      assert.equal(await controller.connect(), undefined);
+    }
+    assert.equal(authorize.mock.callCount(), 1);
+    assert.equal((await actions.props.onClick()).initial.name, snapshot.name);
+    assert.equal(fetchDrive.mock.callCount(), 2);
+    assert.equal(authorize.mock.callCount(), screen === 'denied' ? 2 : 1);
+  }
 });
 
 test('AC-07: late authorization, retrieval and selection cannot progress an aborted route', async () => {
@@ -118,9 +198,9 @@ test('AC-07: late authorization, retrieval and selection cannot progress an abor
     }, async () => {
       requests++;
       markRequested();
-      return stage === 'retrieval' ? pending : error(404);
+      return stage === 'retrieval' ? pending : error(404, 'notFound');
     }, async () => pending);
-    const controller = recipientSharing(service, reference.id, navigation.signal);
+    const controller = recipientSharing(service, reference.id, navigation.signal, { screen: 'authenticate' });
     let work;
     if (stage === 'selection') {
       assert.equal((await controller.connect()).screen, 'picker');

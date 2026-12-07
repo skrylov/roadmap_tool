@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { EditorIcon } from '../EditorIcon';
 import { GoogleIcon } from './GoogleIcon';
 import type { RoadmapSnapshot } from '../persistence';
@@ -6,6 +6,26 @@ import type { recipientSharing, RecipientState } from './recipient';
 import { SharingDialog } from './SharingDialog';
 
 declare const __DRIVE_SHARING_DEV__: boolean;
+
+export function RecipientActions({ screen, disabled, mockPicker, selectButton, onSelect, onRetry, onConnect }: {
+  screen: Exclude<RecipientState['screen'], 'roadmap' | 'invalid'>;
+  disabled: boolean;
+  mockPicker?: boolean;
+  selectButton?: RefObject<HTMLButtonElement | null>;
+  onSelect: () => void;
+  onRetry: () => void;
+  onConnect: () => void;
+}) {
+  if (screen === 'picker') return <>
+    <button ref={selectButton} type="button" className="button-primary" disabled={disabled} onClick={onSelect}>Select roadmap</button>
+    {!mockPicker && <button type="button" disabled={disabled} onClick={onConnect}>Try another Google account</button>}
+  </>;
+  if (screen === 'authenticate') return <button type="button" className="button-primary sharing-google-button"
+    disabled={disabled} onClick={onConnect}><GoogleIcon />Continue with Google</button>;
+  if (screen === 'denied') return <button type="button" className="button-primary"
+    disabled={disabled} onClick={onConnect}>Try another Google account</button>;
+  return <button type="button" className="button-primary" disabled={disabled} onClick={onRetry}>Try again</button>;
+}
 
 export function RecipientSharing({ controller, onOpen, onUnavailable, mockPicker: devPicker }: {
   controller: ReturnType<typeof recipientSharing>;
@@ -72,20 +92,14 @@ export function RecipientSharing({ controller, onOpen, onUnavailable, mockPicker
         : needsSelection ? 'Google requires you to select this roadmap before lastrm can open it.'
         : networkError ? 'Could not reach Google Drive. Check your connection and try again.'
         : serviceError ? 'Google Drive could not complete the request. Try again.'
+        : screen === 'unavailable' ? 'Check that the roadmap still exists and try again.'
         : "Check that you're using the correct Google account and that the roadmap owner has granted you access."}</p>
       {feedback && <p role="status">{feedback}</p>}
       {pending && <p className="backup-status" role="status">{pending}</p>}
-      {needsSelection ? <button ref={selectButton} type="button" className="button-primary" disabled={Boolean(pending)}
-        onClick={() => mockPicker ? setPicker(true) : finishSelection('select')}>Select roadmap</button>
-        : <button type="button" className={authenticate ? 'button-primary sharing-google-button' : 'button-primary'} disabled={Boolean(pending)}
-          onClick={() => retryable ? void act('Retrying…', controller.retry) : void act('Connecting…', controller.connect)}>
-          {authenticate && <GoogleIcon />}
-          {retryable ? 'Try again' : authenticate ? 'Continue with Google' : 'Try another Google account'}
-        </button>}
-      {needsSelection && !mockPicker && <button type="button" disabled={Boolean(pending)}
-        onClick={() => void act('Connecting...', controller.connect)}>Try another Google account</button>}
-      {retryable && !mockPicker && <button type="button" disabled={Boolean(pending)}
-        onClick={() => void act('Connecting...', controller.connect)}>Try another Google account</button>}
+      <RecipientActions screen={screen} disabled={Boolean(pending)} mockPicker={mockPicker} selectButton={selectButton}
+        onSelect={() => mockPicker ? setPicker(true) : finishSelection('select')}
+        onRetry={() => void act('Retrying…', controller.retry)}
+        onConnect={() => void act('Connecting…', controller.connect)} />
     </div>
     {__DRIVE_SHARING_DEV__ && picker && <SharingDialog title="Development mock Picker" onClose={() => finishSelection('cancel')}>
       <p>Select the shared roadmap to simulate granting lastrm access to this file.</p>

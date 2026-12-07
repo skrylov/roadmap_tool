@@ -59,10 +59,9 @@ export function recipientSharing(
     }
   }
   const load = () => run(retrieve);
-  return {
-    start: () => initial ? Promise.resolve(initial) : load(),
-    retry: load,
-    connect: () => run(async () => {
+  async function connect() {
+    if (state?.screen !== 'authenticate' && state?.screen !== 'picker' && state?.screen !== 'denied') return;
+    return run(async () => {
       authorization = undefined;
       const result = await service.authorize('recipient');
       if (!result.ok) return {
@@ -75,7 +74,12 @@ export function recipientSharing(
       if (navigation?.aborted) return { screen: 'authenticate' };
       authorization = result.value;
       return retrieve();
-    }),
+    });
+  }
+  return {
+    start: () => initial ? Promise.resolve(initial) : load(),
+    retry: load,
+    connect,
     select: (selection: 'select' | 'cancel') => run(async () => {
       if (!authorization || state?.screen !== 'picker') return { screen: 'authenticate' };
       const result = await service.authorizeFile(authorization, fileId, selection);

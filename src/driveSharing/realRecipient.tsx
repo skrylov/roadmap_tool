@@ -54,19 +54,22 @@ export function googleDriveRecipient(
         if (response.status === 200) {
           return { ok: true, value: new Blob([await readLimited(response, backupLimits.bytes, signal)]) };
         }
-        const reason = response.status === 403 ? await driveErrorReason(response, signal) : undefined;
-        if (response.status !== 403) void response.body?.cancel().catch(() => {});
+        const mayBeRestricted = response.status === 403 || response.status === 404;
+        const reason = mayBeRestricted ? await driveErrorReason(response, signal) : undefined;
+        if (!mayBeRestricted) void response.body?.cancel().catch(() => {});
         if (response.status === 401) {
           session = undefined;
           return { ok: false, reason: 'expired' };
         }
-        // Drive can mask an absent per-file grant as 404. Restrict any recovery
+        // Drive can mask absent read access as notFound. Restrict any recovery
         // to the requested file and stop offering it after a confirmed selection.
-        if (response.status === 404 || reason === 'appNotAuthorizedToFile') {
+        const mayNeedGrant = response.status === 404 ? reason === 'notFound' : reason === 'appNotAuthorizedToFile';
+        if (mayNeedGrant) {
           return { ok: false, reason: current.selected ? 'denied' : 'per-file-required' };
         }
-        if (response.status === 410 || reason === 'insufficientFilePermissions') return { ok: false, reason: 'denied' };
-        if (reason === 'fileNotDownloadable') return { ok: false, reason: 'invalid' };
+        if (response.status === 410) return { ok: false, reason: 'unavailable' };
+        if (response.status === 403 && reason === 'insufficientFilePermissions') return { ok: false, reason: 'denied' };
+        if (response.status === 403 && reason === 'fileNotDownloadable') return { ok: false, reason: 'invalid' };
         return { ok: false, reason: 'service' };
       } catch (error) {
         return { ok: false, reason: error instanceof BodyTooLarge ? 'invalid' : 'network' };

@@ -1,4 +1,5 @@
 import { parseDriveReference } from './driveReference';
+import { BodyReadError, readLimited } from './readLimited';
 import type { SharedRoadmapProvider } from './sharedRoadmap';
 
 export function driveReferenceFromFragment(fragment: string) {
@@ -19,6 +20,7 @@ export function driveProvider(fragment: string, classifyAccessFailure = false, n
   return async () => {
     if (!reference) throw new Error('Invalid Drive reference');
     const timeout = AbortSignal.timeout(20_000);
+    const signal = navigation ? AbortSignal.any([navigation, timeout]) : timeout;
     const response = await fetch('/api/drive', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -27,18 +29,24 @@ export function driveProvider(fragment: string, classifyAccessFailure = false, n
       cache: 'no-store',
       redirect: 'error',
       referrerPolicy: 'no-referrer',
-      signal: navigation ? AbortSignal.any([navigation, timeout]) : timeout,
+      signal,
     }).catch((error: unknown) => {
       if (classifyAccessFailure) throw new DriveNetworkError('Drive request failed');
       throw error;
     });
     const json = response.headers.get('Content-Type')?.startsWith('application/json');
     if (classifyAccessFailure && (response.status === 404 || response.status === 502) && json) {
-      const body = await response.json().catch(() => null);
-      if (response.status === 404 && body?.error === 'Roadmap could not be accessed.') {
+      let reason: unknown;
+      try {
+        const bytes = await readLimited(response, 16_384, signal);
+        reason = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))?.error;
+      } catch (error) {
+        if (error instanceof BodyReadError || signal.aborted) throw new DriveNetworkError('Drive request failed');
+      }
+      if (response.status === 404 && reason === 'Roadmap could not be accessed.') {
         throw new DriveAccessError('Drive roadmap unavailable');
       }
-      if (response.status === 502 && body?.error === 'Drive network request failed.') {
+      if (response.status === 502 && reason === 'Drive network request failed.') {
         throw new DriveNetworkError('Drive request failed');
       }
     }

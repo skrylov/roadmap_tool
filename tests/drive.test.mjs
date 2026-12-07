@@ -147,6 +147,20 @@ test('the viewer posts identifiers only in the body and rejects an API fallback 
   await assert.rejects(provider('drive'), /unavailable/);
 });
 
+function resetResponse(status, payload) {
+  let first = true;
+  return new Response(new ReadableStream({
+    pull(controller) {
+      if (first) {
+        first = false;
+        controller.enqueue(new TextEncoder().encode(payload));
+      } else {
+        controller.error(new TypeError('synthetic connection reset'));
+      }
+    },
+  }), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
 test('AC-01 and AC-09: public handler and provider offer authorization only for recognized access failures', async (t) => {
   const upstreamError = (reason, status = 403, domain = 'global') =>
     Response.json({ error: { code: status, errors: [{ domain, reason }] } }, { status });
@@ -156,19 +170,6 @@ test('AC-01 and AC-09: public handler and provider offer authorization only for 
   const errorInfo = { '@type': 'type.googleapis.com/google.rpc.ErrorInfo' };
   const restricted = { domain: 'global', reason: 'appNotAuthorizedToFile' };
   const quota = { domain: 'usageLimits', reason: 'rateLimitExceeded' };
-  function resetResponse(status, payload) {
-    let first = true;
-    return new Response(new ReadableStream({
-      pull(controller) {
-        if (first) {
-          first = false;
-          controller.enqueue(new TextEncoder().encode(payload));
-        } else {
-          controller.error(new TypeError('synthetic connection reset'));
-        }
-      },
-    }), { status, headers: { 'Content-Type': 'application/json' } });
-  }
   const cases = [
     ['restricted file', () => upstreamError('insufficientFilePermissions'), 404, DriveAccessError, 'authenticate'],
     ['documented file grant', () => upstreamError(restricted.reason), 404, DriveAccessError, 'authenticate'],
@@ -235,4 +236,26 @@ test('AC-01 and AC-09: public handler and provider offer authorization only for 
     assert.equal(endpointStatus, status, label);
     assert.equal((await recipientSharing(service, id).start()).screen, screen, label);
   }
+});
+
+test('AC-01 and AC-09: a Pages error envelope interrupted after headers enters network retry', async (t) => {
+  const provider = driveProvider('#id=' + id, true);
+  const authorize = t.mock.fn();
+  const controller = recipientSharing(withPublicDriveRetrieval({ authorize }, provider), id);
+  let respond;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, endpoint);
+    return respond();
+  });
+  for (const [status, message] of [
+    [404, 'Roadmap could not be accessed.'],
+    [502, 'Drive retrieval unavailable.'],
+  ]) {
+    respond = () => resetResponse(status, JSON.stringify({ error: message }));
+    await assert.rejects(provider(id), DriveNetworkError);
+    assert.deepEqual(await controller.start(), { screen: 'network' });
+    respond = () => new Response(backup, { headers: { 'Content-Type': 'application/json' } });
+    assert.equal((await controller.retry()).initial.name, 'Shared test');
+  }
+  assert.equal(authorize.mock.callCount(), 0);
 });

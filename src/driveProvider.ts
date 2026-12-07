@@ -9,12 +9,15 @@ export function driveReferenceFromFragment(fragment: string) {
 
 export class DriveAccessError extends Error {}
 export class DriveNetworkError extends Error {}
+export class DriveDataError extends Error {}
+export class DriveServiceError extends Error {}
 
-export function driveProvider(fragment: string, classifyAccessFailure = false): SharedRoadmapProvider {
+export function driveProvider(fragment: string, classifyAccessFailure = false, navigation?: AbortSignal): SharedRoadmapProvider {
   const reference = driveReferenceFromFragment(fragment);
 
   return async () => {
     if (!reference) throw new Error('Invalid Drive reference');
+    const timeout = AbortSignal.timeout(20_000);
     const response = await fetch('/api/drive', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -23,7 +26,7 @@ export function driveProvider(fragment: string, classifyAccessFailure = false): 
       cache: 'no-store',
       redirect: 'error',
       referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(20_000),
+      signal: navigation ? AbortSignal.any([navigation, timeout]) : timeout,
     }).catch((error: unknown) => {
       if (classifyAccessFailure) throw new DriveNetworkError('Drive request failed');
       throw error;
@@ -36,9 +39,16 @@ export function driveProvider(fragment: string, classifyAccessFailure = false): 
     if (classifyAccessFailure && response.status === 504) {
       throw new DriveNetworkError('Drive request failed');
     }
+    if (classifyAccessFailure && (response.status === 413 || response.status === 422)) {
+      throw new DriveDataError('Invalid roadmap data');
+    }
+    if (classifyAccessFailure && (!response.ok || !json)) throw new DriveServiceError('Drive service unavailable');
     if (!response.ok || !json) {
       throw new Error('Drive roadmap unavailable');
     }
-    return response.blob();
+    return response.blob().catch((error: unknown) => {
+      if (classifyAccessFailure) throw new DriveNetworkError('Drive request failed');
+      throw error;
+    });
   };
 }

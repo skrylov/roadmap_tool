@@ -1,3 +1,5 @@
+import { driveErrorReason } from '../../src/driveError';
+import { BodyTooLarge, readLimited } from '../../src/readLimited';
 import { backupLimits, readBackup } from '../../src/backup';
 import { parseDriveReference } from '../../src/driveReference';
 
@@ -7,48 +9,6 @@ const responseHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
 };
-
-class BodyTooLarge extends Error {}
-
-async function readLimited(message: Request | Response, limit: number, signal: AbortSignal) {
-  const stream = message.body;
-  if (!stream) throw new Error('Empty body');
-  if (Number(message.headers.get('Content-Length')) > limit) {
-    void stream.cancel().catch(() => {});
-    throw new BodyTooLarge();
-  }
-
-  const reader = stream.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    signal.throwIfAborted();
-    while (true) {
-      const { done, value } = await reader.read();
-      signal.throwIfAborted();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) throw new BodyTooLarge();
-      chunks.push(value);
-    }
-  } catch (error) {
-    cancel();
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
 
 function errorResponse(status: number, message: string) {
   return new Response(JSON.stringify({ error: message }), {
@@ -96,8 +56,12 @@ export async function onRequest({ request, env }: {
       headers, cache: 'no-store', redirect: 'manual', signal,
     });
     if (upstream.status !== 200) {
-      void upstream.body?.cancel().catch(() => {});
-      return upstream.status === 403 || upstream.status === 404 || upstream.status === 410
+      const reason = upstream.status === 403 ? await driveErrorReason(upstream, signal) : undefined;
+      if (upstream.status !== 403) void upstream.body?.cancel().catch(() => {});
+      const accessDenied = upstream.status === 403 && (!reason || [
+        'forbidden', 'insufficientFilePermissions', 'appNotAuthorizedToFile',
+      ].includes(reason));
+      return accessDenied || upstream.status === 404 || upstream.status === 410
         ? errorResponse(404, 'Roadmap could not be accessed.')
         : errorResponse(502, 'Drive retrieval unavailable.');
     }

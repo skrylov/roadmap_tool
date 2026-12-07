@@ -86,3 +86,37 @@ a.sharing-manage:focus-visible { outline: 2px solid var(--focus); outline-offset
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Keep the Picker usable when its injected layout styles are unavailable. */
+.picker-dialog-bg {
+  position: fixed !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  background: rgb(0 0 0 / 45%);
+  z-index: 1000 !important;
+}
+
+.picker-dialog {
+  position: fixed !important;
+  inset: 50% auto auto 50% !important;
+  transform: translate(-50%, -50%);
+  width: min(900px, calc(100vw - 24px)) !important;
+  height: min(600px, calc(100vh - 24px)) !important;
+  box-sizing: border-box;
+  padding: 0;
+  overflow: hidden;
+  z-index: 1001 !important;
+}
+
+.picker-dialog .picker-dialog-content,
+.picker-dialog iframe.picker-frame {
+  width: 100% !important;
+  height: 100% !important;
+  padding: 0;
+  border: 0;
+}
+
+.picker-dialog iframe.picker-frame {
+  display: block;
+}

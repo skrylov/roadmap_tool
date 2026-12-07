@@ -143,3 +143,18 @@ test('the viewer posts identifiers only in the body and rejects an API fallback 
   }));
   await assert.rejects(provider('drive'), /unavailable/);
 });
+
+test('reports quota and API key failures separately from possible restricted Drive files', async (t) => {
+  let reason = 'rateLimitExceeded';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: { errors: [{ reason: 'forbidden' }], details: [
+      { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason },
+    ] },
+  }, { status: 403 }));
+  for (const serviceFailure of ['rateLimitExceeded', 'API_KEY_SERVICE_BLOCKED']) {
+    reason = serviceFailure;
+    assert.equal((await onRequest({ request: post(), env })).status, 502);
+  }
+  reason = 'insufficientFilePermissions';
+  assert.equal((await onRequest({ request: post(), env })).status, 404);
+});

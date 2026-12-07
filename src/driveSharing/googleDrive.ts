@@ -3,13 +3,13 @@ import { parseDriveReference } from '../driveReference';
 import { publicationLock, serializeRoadmap, type RoadmapSnapshot } from '../persistence';
 import { isAccount, type Attempt, type PublicationRecord, type publicationStore } from './publicationStore';
 import type { GoogleAuthorization } from './googleAuth';
-import type { Account, AuthFailure, Authorization, Publication, Result, WriteFailure } from './service';
+import type { Account, AuthFailure, Authorization, DisconnectFailure, Publication, Result, WriteFailure } from './service';
 
 const drive = 'https://www.googleapis.com/drive/v3';
 const upload = 'https://www.googleapis.com/upload/drive/v3';
 const fileFields = 'id,resourceKey,modifiedTime,trashed,mimeType,appProperties,capabilities(canEdit)';
 const publicationProperty = 'lastrmPublicationOperation';
-const failure = <T extends AuthFailure | WriteFailure>(reason: T) => ({ ok: false, reason } as const);
+const failure = <T extends AuthFailure | WriteFailure | DisconnectFailure>(reason: T) => ({ ok: false, reason } as const);
 
 export function googleDriveOwner(
   auth: GoogleAuthorization,
@@ -20,6 +20,30 @@ export function googleDriveOwner(
   newOperation = () => crypto.randomUUID(),
 ) {
   let session: { authorization: Authorization; token: string; expiresAt: number; account: Account } | undefined;
+  const initialRecord = store.read();
+  let disconnectId = initialRecord.disconnectId;
+
+  function matches(record: PublicationRecord, previous?: Publication) {
+    return record.disconnectId === disconnectId &&
+      JSON.stringify(record.publication) === JSON.stringify(previous);
+  }
+
+  async function disconnect(previous: Publication): Promise<Result<void, DisconnectFailure>> {
+    try {
+      return await locks.request(publicationLock, { ifAvailable: true }, (lock) => {
+        if (!lock) return failure('busy');
+        const record = store.read();
+        if (!matches(record, previous)) return failure('stale-association');
+        if (record.attempt) return failure('uncertain');
+        const nextId = newOperation();
+        store.write({ disconnectId: nextId });
+        disconnectId = nextId;
+        return { ok: true, value: undefined };
+      });
+    } catch {
+      return failure('write-failed');
+    }
+  }
 
   function active(authorization: Authorization) {
     return session?.authorization === authorization && session.expiresAt > Date.now() ? session : undefined;
@@ -67,7 +91,7 @@ export function googleDriveOwner(
         const current = active(authorization);
         if (!lock || !current) return failure('write-failed');
         const record = store.read();
-        if (JSON.stringify(record.publication) !== JSON.stringify(previous)) return failure('stale-association');
+        if (!matches(record, previous)) return failure('stale-association');
         const target = record.attempt ?? previous;
         if (target && target.config !== config) return failure('incompatible-config');
         if (target && target.publisher.id !== current.account.id) return failure('wrong-account');
@@ -134,7 +158,7 @@ export function googleDriveOwner(
       `--${boundary}--\r\n`,
     ].join('\r\n');
     // Keep recovery information even if the page closes or confirming storage fails.
-    store.write({ publication, attempt: pending });
+    store.write({ disconnectId, publication, attempt: pending });
 
     try {
       const path = publication ? `/files/${fileId}` : '/files';
@@ -145,7 +169,7 @@ export function googleDriveOwner(
       });
       if (response.ok) return confirm(await response.json(), pending, publication);
       if (attempt || ![400, 401, 403, 404, 413, 415, 422, 429].includes(response.status)) return failure('uncertain');
-      store.write({ publication });
+      store.write({ disconnectId, publication });
       return failure(publication ? accessFailure(response.status) : 'write-failed');
     } catch {
       return failure('uncertain');
@@ -167,7 +191,7 @@ export function googleDriveOwner(
       publishedAt,
     };
     try {
-      store.write({ publication });
+      store.write({ disconnectId, publication });
       return { ok: true, value: publication };
     } catch {
       return failure('uncertain');
@@ -176,6 +200,8 @@ export function googleDriveOwner(
 
   return {
     authorize,
+    disconnect,
+    initialRecord,
     isAuthorized: (authorization: Authorization) => Boolean(active(authorization)),
     async identity(authorization: Authorization): Promise<Result<Account, 'auth-failed'>> {
       const current = active(authorization);

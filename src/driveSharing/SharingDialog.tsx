@@ -36,27 +36,44 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
   const [feedback, setFeedback] = useState('');
   const [clipboardError, setClipboardError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const primary = useRef<HTMLButtonElement>(null);
+  const focusPrimary = useRef(false);
+  const copyRequest = useRef(0);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  useEffect(() => () => {
+    copyRequest.current++;
+    clearTimeout(copyTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!confirmDisconnect && focusPrimary.current) {
+      focusPrimary.current = false;
+      primary.current?.focus();
+    }
+  }, [confirmDisconnect]);
   const fragment = publication ? new URLSearchParams({ id: publication.fileId }) : undefined;
   if (publication?.resourcekey) fragment?.set('resourcekey', publication.resourcekey);
   const url = publication ? preview?.sharedUrl(publication) ?? `${location.origin}/shared/drive#${fragment}` : '';
   const manageUrl = publication ? `https://drive.google.com/file/d/${publication.fileId}/view` +
     (publication.resourcekey ? `?resourcekey=${publication.resourcekey}` : '') : '';
   async function copy() {
+    const request = ++copyRequest.current;
     setFeedback('');
     setClipboardError('');
     clearTimeout(copyTimer.current);
     setCopied(false);
     try {
       await navigator.clipboard.writeText(url);
+      if (request !== copyRequest.current) return;
       setCopied(true);
       copyTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      setClipboardError("Couldn't copy the link. Select the shared link to copy it manually.");
+      if (request === copyRequest.current) {
+        setClipboardError("Couldn't copy the link. Select the shared link to copy it manually.");
+      }
     }
   }
-  return <SharingDialog title="Share roadmap" onClose={onClose}>
+  return <><SharingDialog title="Share roadmap" onClose={onClose}>
     {publication ? <>
       <p className="sharing-success"><EditorIcon name="success" /><strong>Published to Google Drive</strong></p>
       <p className="sharing-secondary">Last published: {new Date(publication.publishedAt).toLocaleString()}<br />
@@ -64,7 +81,8 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
       <label className="sharing-link-label" htmlFor="sharing-url">Shared link</label>
       <div className="sharing-link">
         <input id="sharing-url" type="url" readOnly value={url} onFocus={(event) => event.currentTarget.select()} />
-        <button type="button" aria-label="Copy shared link" title="Copy shared link" onClick={() => void copy()}>
+        <button type="button" className={copied ? 'sharing-copied' : undefined}
+          aria-label="Copy shared link" title="Copy shared link" onClick={() => void copy()}>
           <EditorIcon name={copied ? 'success' : 'copy'} />
         </button>
       </div>
@@ -89,9 +107,11 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
       </section>
     </> : <p>Publish a read-only copy of your roadmap to Google Drive and share it with others. You control who can access it.</p>}
     {(error || clipboardError) && <p className="editor-error" role="alert">{error ?? clipboardError}</p>}
-    <div className="backup-status" role="status">{pending ?? (feedback || state.feedback)}</div>
+    <div className="backup-status" role="status">{pending ?? (feedback ||
+      (state.feedback && <span className="sharing-updated">{state.feedback}</span>))}</div>
     <div className="backup-dialog-actions">
-      <button className="button-primary sharing-owner-primary" type="button" disabled={Boolean(pending || state.blocked || (uncertain && preview))}
+      <button ref={primary} className="button-primary sharing-owner-primary" type="button"
+        disabled={Boolean(pending || state.blocked || (uncertain && preview))}
         onClick={() => {
           setFeedback('');
           setClipboardError('');
@@ -101,6 +121,48 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
         {pending ?? (publication ? 'Update published roadmap' : account ? 'Publish roadmap' : 'Connect Google Drive')}
       </button>
     </div>
+    {publication && <button className="sharing-disconnect" type="button" disabled={Boolean(pending || uncertain)}
+      onClick={() => setConfirmDisconnect(true)}>Disconnect published roadmap</button>}
     {needsConnection && <p className="sharing-secondary">Your editable roadmap remains stored in your browser.</p>}
-  </SharingDialog>;
+  </SharingDialog>
+  {confirmDisconnect && <DisconnectDialog pending={Boolean(pending)} onCancel={() => setConfirmDisconnect(false)}
+    onConfirm={async () => {
+      if (await controller.disconnect()) {
+        copyRequest.current++;
+        clearTimeout(copyTimer.current);
+        setCopied(false);
+        setClipboardError('');
+        setFeedback('');
+        focusPrimary.current = true;
+      }
+      setConfirmDisconnect(false);
+    }} />}
+  </>;
+}
+
+function DisconnectDialog({ pending, onCancel, onConfirm }: {
+  pending: boolean; onCancel: () => void; onConfirm: () => Promise<void>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => { dialog?.close(); };
+  }, []);
+  return <dialog ref={ref} className="backup-dialog sharing-dialog" aria-labelledby="disconnect-roadmap-title"
+    aria-describedby="disconnect-roadmap-description"
+    onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
+    onCancel={(event) => { event.preventDefault(); if (!pending) onCancel(); }}>
+    <h2 id="disconnect-roadmap-title">Disconnect published roadmap?</h2>
+    <div id="disconnect-roadmap-description">
+      <p>Your published roadmap will remain in Google Drive and its existing shared link will continue to work according to its sharing permissions.</p>
+      <p>Your local roadmap will no longer be linked to that file. You can publish it as a new, independent roadmap.</p>
+    </div>
+    <div className="backup-dialog-actions">
+      <button type="button" autoFocus disabled={pending} onClick={onCancel}>Cancel</button>
+      <button type="button" className="button-primary" disabled={pending} onClick={() => void onConfirm()}>
+        {pending ? 'Disconnecting…' : 'Disconnect'}
+      </button>
+    </div>
+  </dialog>;
 }

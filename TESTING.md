@@ -74,3 +74,14 @@ Use the `lastrm-drive-increment3-implementation` worktree, the existing test Goo
 6. Verify CSP and referrer behavior using the shared route response policy in `public/_headers` and browser network diagnostics. The Vite development server does not serve Pages headers automatically. Relevant Google references cover [GIS CSP](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid#content_security_policy), [Picker hosting and origins](https://developers.google.com/workspace/drive/picker/guides/web-picker), and the [exact-file view](https://developers.google.com/workspace/drive/picker/reference/picker.docsview.setfileids).
 
 Keep live verification results separate from synthetic results. Stop Vite, reset or remove local test configuration, and clean up synthetic files, test sharing grants and test browser profiles when finished.
+
+## Founder-assisted verification of disconnect
+
+Use the existing test project and the local settings above. Run `npm ci`, set `VITE_DRIVE_SHARING_ENABLED=true` in the gitignored `.env.local`, and run `npm run dev -- --host localhost --port 5173 --strictPort`. Use a synthetic roadmap and disposable test files.
+
+1. Publish, copy the link, and record the file ID, publisher, and timestamp. Confirm **Last published** follows the browser locale and timezone. Update the roadmap and check that the success message animates subtly and the copy button flashes its success colour without changing size. Repeat with reduced motion enabled.
+2. Select **Disconnect published roadmap**. Cancel with the button and with Escape. Check focus returns to the disconnect action and the existing publication details remain. Repeat at a narrow viewport.
+3. Keep a second tab open on the published roadmap. In the first tab, confirm disconnection. Verify the roadmap, settings, and active Google session remain available. Reload and verify the association is gone. Check the stale tab cannot update the old file, and confirm the old link and Drive permissions still work.
+4. Explicitly publish again. Compare the new file ID and link to the original and confirm both Drive files remain independent. Stop Vite and clean up the test configuration, files, sharing grants and browser profiles.
+
+Run `node --test tests/drivePublishing.test.mjs` for synthetic coverage of local persistence, independent republication, stale tabs, pending and uncertain writes, and storage failure. Use the **published** development mock to check the confirmation and feedback without Google configuration.

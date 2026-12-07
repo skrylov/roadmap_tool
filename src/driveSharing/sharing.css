@@ -19,6 +19,16 @@
 .sharing-private svg, .sharing-manage svg { flex: none; }
 .sharing-link-label { display: block; margin-top: 12px; }
 .sharing-link { margin: 4px 0 12px; }
+.sharing-link button { transition: color 160ms ease; }
+.sharing-link button.sharing-copied { color: #a6d8b0; }
+.sharing-updated { animation: sharing-update-feedback 420ms ease-out; }
+@keyframes sharing-update-feedback {
+  from { opacity: .65; color: #a6d8b0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sharing-link button { transition: none; }
+  .sharing-updated { animation: none; }
+}
 .sharing-link input {
   width: 100%;
   min-width: 0;
@@ -60,6 +70,17 @@ a.sharing-manage:focus-visible { outline: 2px solid var(--focus); outline-offset
   gap: var(--space);
 }
 .sharing-owner-primary { width: 100%; }
+.sharing-dialog button.sharing-disconnect {
+  display: block;
+  margin: 6px auto 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.sharing-dialog button.sharing-disconnect:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
 .sharing-google-icon, .sharing-success svg { flex: none; }
 .sharing-dialog button:disabled, .sharing-recipient button:disabled { opacity: .65; cursor: default; }
 .sharing-dialog .backup-dialog-actions { margin-top: 12px; }

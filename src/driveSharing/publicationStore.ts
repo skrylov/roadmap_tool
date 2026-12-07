@@ -4,7 +4,7 @@ import type { Account, Publication } from './service';
 
 export const publicationKey = 'little-roadmap-drive-publication';
 export type Attempt = { fileId: string; publisher: Account; config: string; operation: string };
-export type PublicationRecord = { publication?: Publication; attempt?: Attempt };
+export type PublicationRecord = { publication?: Publication; attempt?: Attempt; disconnectId?: string };
 
 export function isAccount(value: unknown): value is Account {
   const account = value as Account | null;
@@ -22,7 +22,9 @@ export function publicationStore(storage: Storage, revision: string) {
       if (record?.version !== 1 || typeof record.revision !== 'string') throw new Error('Invalid publication record');
       if (record.revision !== revision) return {};
 
-      const { publication, attempt } = record;
+      const { publication, attempt, disconnectId } = record;
+      if (disconnectId !== undefined && (typeof disconnectId !== 'string' ||
+        !/^[a-f0-9-]{36}$/.test(disconnectId))) throw new Error('Invalid disconnection record');
       if (publication !== undefined && (!publication || !validTarget(publication) ||
         !parseDriveReference({ id: publication.fileId, resourcekey: publication.resourcekey }) ||
         !Number.isFinite(publication.publishedAt) || publication.publishedAt <= 0)) throw new Error('Invalid publication');
@@ -30,7 +32,7 @@ export function publicationStore(storage: Storage, revision: string) {
         typeof attempt.operation !== 'string' || !/^[a-f0-9-]{36}$/.test(attempt.operation) ||
         (publication && (attempt.fileId !== publication.fileId || attempt.config !== publication.config ||
           attempt.publisher.id !== publication.publisher.id)))) throw new Error('Invalid publication attempt');
-      return { publication, attempt };
+      return { publication, attempt, disconnectId };
     },
     write(record: PublicationRecord) {
       if (workspaceRevision(storage) !== revision) throw new Error('Workspace replaced');

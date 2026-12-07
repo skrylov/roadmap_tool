@@ -4,7 +4,7 @@ import type { Account, Authorization, Publication, OwnerService, WriteFailure } 
 export type OwnerState = {
   account?: Account;
   publication?: Publication;
-  pending?: 'Connecting…' | 'Publishing…' | 'Updating…';
+  pending?: 'Connecting…' | 'Publishing…' | 'Updating…' | 'Disconnecting…';
   error?: string;
   feedback?: 'Published roadmap updated.';
   uncertain?: boolean;
@@ -61,6 +61,28 @@ export function ownerSharing(service: OwnerService, initial: OwnerState, recover
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    async disconnect() {
+      const { publication, pending, uncertain } = state;
+      if (!publication || pending || uncertain) return false;
+      change({ pending: 'Disconnecting…', error: undefined });
+      try {
+        const result = await service.disconnect(publication);
+        if (!result.ok) {
+          const error = result.reason === 'busy' ? 'Another tab is saving. Try disconnecting again.'
+            : result.reason === 'write-failed' ? "Couldn't disconnect the published roadmap. Try again."
+            : writeError(result.reason);
+          change({ error, uncertain: result.reason === 'uncertain' });
+          return false;
+        }
+        if (authorization && service.isAuthorized?.(authorization) === false) authorization = undefined;
+        recoveryPublisher = undefined;
+        change({ publication: undefined, feedback: undefined, account: authorization ? state.account : undefined,
+          blocked: false });
+        return true;
+      } finally {
+        change({ pending: undefined });
+      }
     },
     async submit(snapshot: RoadmapSnapshot) {
       if (state.pending || state.blocked || (state.uncertain && !service.isAuthorized)) return;

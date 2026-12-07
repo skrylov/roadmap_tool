@@ -38,7 +38,8 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
   const [copied, setCopied] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const primary = useRef<HTMLButtonElement>(null);
-  const focusPrimary = useRef(false);
+  const disconnectButton = useRef<HTMLButtonElement>(null);
+  const focusAfterConfirmation = useRef(false);
   const copyRequest = useRef(0);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => {
@@ -46,9 +47,10 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
     clearTimeout(copyTimer.current);
   }, []);
   useEffect(() => {
-    if (!confirmDisconnect && focusPrimary.current) {
-      focusPrimary.current = false;
-      primary.current?.focus();
+    if (!confirmDisconnect && focusAfterConfirmation.current) {
+      focusAfterConfirmation.current = false;
+      const target = disconnectButton.current;
+      (target && !target.disabled ? target : primary.current)?.focus();
     }
   }, [confirmDisconnect]);
   const fragment = publication ? new URLSearchParams({ id: publication.fileId }) : undefined;
@@ -121,11 +123,14 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
         {pending ?? (publication ? 'Update published roadmap' : account ? 'Publish roadmap' : 'Connect Google Drive')}
       </button>
     </div>
-    {publication && <button className="sharing-disconnect" type="button" disabled={Boolean(pending || uncertain)}
+    {publication && <button ref={disconnectButton} className="sharing-disconnect" type="button" disabled={Boolean(pending || uncertain)}
       onClick={() => setConfirmDisconnect(true)}>Disconnect published roadmap</button>}
     {needsConnection && <p className="sharing-secondary">Your editable roadmap remains stored in your browser.</p>}
   </SharingDialog>
-  {confirmDisconnect && <DisconnectDialog pending={Boolean(pending)} onCancel={() => setConfirmDisconnect(false)}
+  {confirmDisconnect && <DisconnectDialog pending={Boolean(pending)} onCancel={() => {
+    focusAfterConfirmation.current = true;
+    setConfirmDisconnect(false);
+  }}
     onConfirm={async () => {
       if (await controller.disconnect()) {
         copyRequest.current++;
@@ -133,8 +138,8 @@ export function OwnerSharingDialog({ controller, snapshot, onClose, preview }: {
         setCopied(false);
         setClipboardError('');
         setFeedback('');
-        focusPrimary.current = true;
       }
+      focusAfterConfirmation.current = true;
       setConfirmDisconnect(false);
     }} />}
   </>;

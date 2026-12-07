@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { Marker } from './MarkerEditor';
 import { ItemEditor } from './ItemEditor';
@@ -11,7 +12,7 @@ import { defaultRoadmapName, roadmapNameLimit, WorkspaceReplacedError, writeWarn
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
 import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
 import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
-import { driveProvider, driveReferenceFromFragment } from './driveProvider';
+import { DriveAccessError, DriveDataError, DriveNetworkError, DriveServiceError, driveProvider, driveReferenceFromFragment } from './driveProvider';
 import { driveSharingMode } from './driveSharing/flags';
 import { downloadBackup } from './backup';
 import { EditorIcon } from './EditorIcon';
@@ -345,50 +346,106 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
 const root = createRoot(document.getElementById('root')!);
 const sharedId = sharedRoadmapId(location.pathname);
 
-function renderShared(initial: RoadmapSnapshot) {
-  root.render(<App access="read-only" startup={{ initial }} />);
-}
 
-function renderUnavailable() {
-  root.render(
-    <main className="shared-roadmap-state">
-      <div role="alert">
-        <h1>Shared roadmap unavailable</h1>
-        <p>The roadmap couldn’t be accessed or its data is invalid.</p>
-      </div>
-    </main>,
-  );
-}
+function watchSharedRoadmap(sharing?: DevSharing) {
+  let request: AbortController | undefined;
+  let href: string | undefined;
 
-async function openSharedRoadmap(id: string | null, sharing?: DevSharing) {
-  root.render(
-    <main className="shared-roadmap-state">
-      <div className="shared-roadmap-spinner" role="status" aria-label="Loading shared roadmap" />
-    </main>,
-  );
-  const reference = sharing && id === 'drive' ? driveReferenceFromFragment(location.hash) : null;
-  if (sharing && reference) {
-    const { service } = sharing.createSharingMock(location.search);
-    const recipientService = sharing.isMockFile(reference.id) ? service
-      : sharing.withPublicDriveRetrieval(service, driveProvider(location.hash, true));
-    root.render(<sharing.RecipientSharing controller={sharing.recipientSharing(recipientService, reference.id)}
-      onOpen={renderShared} onUnavailable={renderUnavailable} />);
-    return;
+  async function open(force = false) {
+    if (!force && href === location.href) return;
+    const requestedUrl = new URL(location.href);
+    href = requestedUrl.href;
+    request?.abort();
+    request = new AbortController();
+    const navigation = request;
+    const current = () => {
+      if (location.href !== requestedUrl.href) navigation.abort();
+      return !navigation.signal.aborted;
+    };
+    const id = sharedRoadmapId(requestedUrl.pathname) ?? null;
+    const fragment = requestedUrl.hash;
+    const reference = id === 'drive' ? driveReferenceFromFragment(fragment) : null;
+    const invalid = 'This shared file does not contain a valid roadmap.';
+    const unavailable = 'Check that the roadmap still exists and that its owner has granted you access.';
+    const show = (message: string, retry = false) => {
+      if (current()) root.render(
+        <main className="shared-roadmap-state">
+          <div role="alert">
+            <h1>Shared roadmap unavailable</h1>
+            <p>{message}</p>
+            {retry && <button className="button-primary" type="button" onClick={() => void open(true)}>Try again</button>}
+          </div>
+        </main>,
+      );
+    };
+    const renderShared = (initial: RoadmapSnapshot) => {
+      if (current()) root.render(<App key={requestedUrl.href} access="read-only" startup={{ initial }} />);
+    };
+    flushSync(() => root.render(
+      <main className="shared-roadmap-state">
+        <div className="shared-roadmap-spinner" role="status" aria-label="Loading shared roadmap" />
+      </main>,
+    ));
+    if (!id || (id === 'drive' && !reference)) {
+      show('This shared roadmap link is invalid.');
+      return;
+    }
+    const provider = driveProvider(fragment, true, navigation.signal);
+    if (sharing && reference) {
+      const { service } = sharing.createSharingMock(requestedUrl.search);
+      const recipientService = sharing.isMockFile(reference.id) ? service
+        : sharing.withPublicDriveRetrieval(service, provider);
+      root.render(<sharing.RecipientSharing mockPicker
+        controller={sharing.recipientSharing(recipientService, reference.id, navigation.signal)}
+        onOpen={renderShared} onUnavailable={() => show(invalid)} />);
+      return;
+    }
+
+    try {
+      const load = reference ? provider
+        : import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
+      // Separate transport failures from schema failures.
+      const blob = await load?.(id);
+      if (!current()) return;
+      if (!blob) return show(unavailable);
+      try {
+        renderShared((await loadSharedRoadmap(id, async () => blob)).initial);
+      } catch {
+        show(invalid);
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof DriveAccessError) {
+        const config = __DRIVE_OWNER_CONFIG__;
+        if (reference && config && (!__DRIVE_SHARING_DEV__ || requestedUrl.origin === 'http://localhost:5173')) {
+          try {
+            const real = await import('./driveSharing/realRecipient');
+            if (current()) root.render(<real.RecipientSharing
+              controller={real.createRecipient(config, reference, navigation.signal, current)}
+              onOpen={renderShared} onUnavailable={() => show(invalid)} />);
+          } catch {
+            show('Google Drive authorization could not be loaded.', true);
+          }
+        } else show(unavailable);
+      } else if (error instanceof DriveDataError) show(invalid);
+      else if (error instanceof DriveNetworkError) show('Could not reach Google Drive. Check your connection and try again.', true);
+      else if (error instanceof DriveServiceError) show('Google Drive could not complete the request. Try again.', true);
+      else show(unavailable);
+    }
   }
-  try {
-    const provider = id === 'drive' ? driveProvider(location.hash)
-      : import.meta.env.DEV ? (await import('./sharedRoadmapDemo')).loadDemoRoadmap : undefined;
-    renderShared((await loadSharedRoadmap(id, provider)).initial);
-  } catch {
-    renderUnavailable();
-  }
+
+  window.addEventListener('hashchange', () => void open());
+  window.addEventListener('popstate', () => void open());
+  const historyNavigation = (window as Window & { navigation?: EventTarget }).navigation;
+  historyNavigation?.addEventListener('currententrychange', () => void open());
+  void open();
 }
 
 async function start() {
   const mode = __DRIVE_SHARING_DEV__ ? driveSharingMode(location.search) : undefined;
   const sharing = __DRIVE_SHARING_DEV__ && mode ? await import('./driveSharing/devSharing') : undefined;
   if (sharing && mode === 'scenarios') root.render(<sharing.ScenarioSelector />);
-  else if (sharedId !== undefined) await openSharedRoadmap(sharedId, sharing);
+  else if (sharedId !== undefined) watchSharedRoadmap(sharing);
   else {
     const access: RoadmapAccess = import.meta.env.DEV && new URLSearchParams(location.search).has('read-only')
       ? 'read-only' : 'editable';

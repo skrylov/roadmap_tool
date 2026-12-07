@@ -162,7 +162,12 @@ test('AC-10: malformed data, recipient errors and network errors remain distinct
     const session = recipientSharing(makeRecipient(scenario), fileId);
     assert.equal((await session.start()).screen, 'authenticate');
     assert.equal((await session.connect()).screen, screen);
-    assert.equal((await session.connect()).screen, screen);
+    if (screen === 'network' || screen === 'unavailable') {
+      assert.equal(await session.connect(), undefined);
+      assert.equal((await session.retry()).screen, screen);
+    } else {
+      assert.equal((await session.connect()).screen, screen);
+    }
   }
   assert.equal((await recipientSharing(makeRecipient('initial-network'), fileId).start()).screen, 'network');
   assert.equal((await recipientSharing(makeRecipient('invalid-data'), fileId).start()).screen, 'invalid');

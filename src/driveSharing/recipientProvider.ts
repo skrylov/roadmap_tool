@@ -1,4 +1,4 @@
-import { DriveAccessError, DriveNetworkError } from '../driveProvider';
+import { DriveAccessError, DriveNetworkError, DriveServiceError, DriveUnavailableError } from '../driveProvider';
 import type { SharedRoadmapProvider } from '../sharedRoadmap';
 import type { SharingService } from './service';
 
@@ -11,7 +11,9 @@ export function withPublicDriveRetrieval(service: SharingService, provider: Shar
         return { ok: true, value: await provider(fileId) };
       } catch (error) {
         return { ok: false, reason: error instanceof DriveAccessError ? 'restricted'
-          : error instanceof DriveNetworkError ? 'network' : 'invalid' };
+          : error instanceof DriveNetworkError ? 'network'
+          : error instanceof DriveUnavailableError ? 'unavailable'
+          : error instanceof DriveServiceError ? 'service' : 'invalid' };
       }
     },
   };

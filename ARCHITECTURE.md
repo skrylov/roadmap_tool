@@ -30,15 +30,21 @@ JSON backup and restore use the same schema. Restore validates the input before 
 
 The shared viewer loads a separate roadmap snapshot, validates it using the backup validation path and renders it in read-only mode. It must not load or persist the local editor's workspace. Each new Drive-backed viewer load requests a fresh snapshot.
 
-The browser delegates Drive retrieval to the server-side function in `functions/api/drive.ts`. Preserve the existing validation, response limits, timeout, caching and redirect behaviour. Failed retrieval or invalid data must not fall back to the local workspace.
+For public links, the browser delegates Drive retrieval to the server-side function in `functions/api/drive.ts`. Preserve the existing validation, response limits, timeout, caching and redirect behaviour. Failed retrieval or invalid data must not fall back to the local workspace.
 
 The existing API-key-based retrieval path and origin checks do not authenticate individual viewers or establish their Google account permissions.
 
 The Vite development server can load a separate mock sharing UI and service from `src/driveSharing/`. The mock owner flow keeps its association and published snapshot in page memory. Preset scenarios simulate reopening with an existing association. The recipient flow tries retrieval before offering per-file selection, and validates returned snapshots through the existing backup reader. Mock links opened on a new page resolve to a synthetic fixture. The workspace storage and Pages Function are independent of these simulations.
 
+## Restricted Drive viewing
+
+Only a recognized access failure from the public endpoint can enter the opt-in recipient flow. After explicit sign-in, the browser sends a read-only request for the linked file directly to Drive with the access token and any supplied resource key. It bounds the response and validates it through the backup reader. An ambiguous Drive 404 or missing application grant can offer Picker with one exact-ID view. A Picker result must contain that single ID before the browser retries. Drive decides whether the account and app can read the file on every request.
+
+A shared navigation aborts the previous request, discards in-memory authorization and closes its Picker. Responses scoped to the old URL cannot render. The shared viewer never loads the editor's roadmap or publication store.
+
 ## Drive owner publishing
 
-When `VITE_DRIVE_SHARING_ENABLED=true` and all browser Google configuration is complete, the editable workspace can load the owner publishing module. It uses Google Identity Services with `drive.file` and reads the publisher email and stable Drive permission ID through `about.get`. OAuth popups start from an explicit action. Access tokens stay in the page session. Real recipient authorization remains a future increment.
+When `VITE_DRIVE_SHARING_ENABLED=true` and all browser Google configuration is complete, the editable workspace can load the owner publishing module. It uses Google Identity Services with `drive.file` and reads the publisher email and stable Drive permission ID through `about.get`. OAuth popups start from an explicit action. Access tokens stay in the page session. Recipient authorization uses the same OAuth scope and Google configuration. It does not need the owner identity lookup or publication state.
 
 The publication record uses the separate `little-roadmap-drive-publication` localStorage key. It is bound to the workspace revision, browser origin, OAuth client ID and project number. The Picker key is required configuration, but changing it alone does not affect owner authorization. A successful restore changes the workspace revision in the same storage write as the roadmap, making any previous association or attempt unusable. The portable roadmap serializer carries neither the revision nor the publication record.
 

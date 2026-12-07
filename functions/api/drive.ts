@@ -1,3 +1,5 @@
+import { driveErrorReason } from '../../src/driveError';
+import { BodyReadError, BodyTooLarge, readLimited } from '../../src/readLimited';
 import { backupLimits, readBackup } from '../../src/backup';
 import { parseDriveReference } from '../../src/driveReference';
 
@@ -7,48 +9,6 @@ const responseHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
 };
-
-class BodyTooLarge extends Error {}
-
-async function readLimited(message: Request | Response, limit: number, signal: AbortSignal) {
-  const stream = message.body;
-  if (!stream) throw new Error('Empty body');
-  if (Number(message.headers.get('Content-Length')) > limit) {
-    void stream.cancel().catch(() => {});
-    throw new BodyTooLarge();
-  }
-
-  const reader = stream.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    signal.throwIfAborted();
-    while (true) {
-      const { done, value } = await reader.read();
-      signal.throwIfAborted();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) throw new BodyTooLarge();
-      chunks.push(value);
-    }
-  } catch (error) {
-    cancel();
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
 
 function errorResponse(status: number, message: string) {
   return new Response(JSON.stringify({ error: message }), {
@@ -91,13 +51,26 @@ export async function onRequest({ request, env }: {
   if (resourcekey) headers.set('X-Goog-Drive-Resource-Keys', `${id}/${resourcekey}`);
   const signal = AbortSignal.timeout(12_000);
 
+  let upstream: Response;
   try {
-    const upstream = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
+    upstream = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
       headers, cache: 'no-store', redirect: 'manual', signal,
     });
+  } catch {
+    if (signal.aborted) return errorResponse(504, 'Drive retrieval timed out.');
+    return errorResponse(502, 'Drive network request failed.');
+  }
+
+  try {
     if (upstream.status !== 200) {
-      void upstream.body?.cancel().catch(() => {});
-      return upstream.status === 403 || upstream.status === 404 || upstream.status === 410
+      const mayBeRestricted = upstream.status === 403 || upstream.status === 404;
+      const reason = mayBeRestricted ? await driveErrorReason(upstream, signal) : undefined;
+      if (!mayBeRestricted) void upstream.body?.cancel().catch(() => {});
+      if (upstream.status === 410) return errorResponse(410, 'Roadmap is no longer available.');
+      // Drive uses notFound both for missing files and for absent read access.
+      const accessDenied = upstream.status === 404 ? reason === 'notFound'
+        : upstream.status === 403 && (reason === 'insufficientFilePermissions' || reason === 'appNotAuthorizedToFile');
+      return accessDenied
         ? errorResponse(404, 'Roadmap could not be accessed.')
         : errorResponse(502, 'Drive retrieval unavailable.');
     }
@@ -111,6 +84,7 @@ export async function onRequest({ request, env }: {
     return new Response(bytes, { headers: responseHeaders });
   } catch (error) {
     if (signal.aborted) return errorResponse(504, 'Drive retrieval timed out.');
+    if (error instanceof BodyReadError) return errorResponse(502, 'Drive network request failed.');
     if (error instanceof BodyTooLarge) return errorResponse(413, 'Roadmap is too large.');
     return errorResponse(502, 'Drive retrieval unavailable.');
   }

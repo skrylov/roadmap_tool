@@ -1,6 +1,6 @@
 /shared/drive
   Referrer-Policy: no-referrer
-  Content-Security-Policy: script-src 'self'; connect-src 'self'
+  Content-Security-Policy: script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com/drive/v3/files/; frame-src https://docs.google.com https://accounts.google.com/gsi/
 /shared/drive/
   Referrer-Policy: no-referrer
-  Content-Security-Policy: script-src 'self'; connect-src 'self'
+  Content-Security-Policy: script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com/drive/v3/files/; frame-src https://docs.google.com https://accounts.google.com/gsi/

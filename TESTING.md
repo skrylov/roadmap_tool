@@ -21,6 +21,7 @@ Tests use Node's built-in test runner and assertions, with Vite's `ssrLoadModule
 - `tests/sharedRoadmap.test.mjs`: shared-route parsing, shared loading, local workspace isolation and failure handling.
 - `tests/drive.test.mjs`: Drive provider and endpoint behaviour.
 - `tests/drivePublishing.test.mjs`: Increment 2 AC-01–AC-08 with synthetic GIS, Drive and storage responses covering scope, identity, same-file updates, restore, autosave around cross-tab restore, stale editors and uncertain writes.
+- `tests/driveRecipient.test.mjs`: synthetic Drive and Picker coverage for restricted grants, exact file scoping, token expiry, cancellation and navigation races.
 - `tests/driveSharing.test.mjs`: mock owner and recipient transitions, duplicate-submission guards, same-file updates, publication recovery, Picker and retrieval error classification.
 
 ## Verification scope
@@ -59,4 +60,17 @@ Set `VITE_DRIVE_SHARING_ENABLED=true` locally for the check and run `npm run dev
 4. Export a backup and inspect the JSON for the absence of publication metadata. Try an invalid import, then restore a valid synthetic backup and check that the published state is cleared locally. Check Board, Timeline and editing. Verify public viewing with a separately prepared public synthetic file if available. (AC-05, AC-10)
 5. Restart with the flag false or a required value missing and check that the editor has no Share action and fetches no GIS script. The default production build omits owner code and development scenarios. An enabled production build includes owner code and excludes the development mocks. (AC-09–AC-10)
 
-Stop the local server and reset or remove the test `.env.local` when finished. Clean up the synthetic files and dedicated profile. The same-tab shared URL fragment can still show the previous roadmap until reload. It remains an Increment 3 release blocker.
+Stop the local server and reset or remove the test `.env.local` when finished. Clean up the synthetic files and dedicated profile.
+
+## Founder-assisted verification of restricted recipients
+
+Use the `lastrm-drive-increment3-implementation` worktree, the existing test Google Cloud project, synthetic roadmaps and separate test Google accounts. Install with `npm ci`. Use the owner `.env.local` settings above with the flag enabled, and add `GOOGLE_DRIVE_API_KEY` locally for public retrieval. The browser Picker key and server Drive key are separate. Vite reads the server key only when running the dev server, and uses the existing Pages request handler at `http://localhost:5173/api/drive`. Keep all test configuration local. Start with `npm run dev -- --host localhost --port 5173 --strictPort`. Do not enable a development scenario for these live checks.
+
+1. Open a public synthetic roadmap. Check Board and Timeline, and verify in the browser's network panel that no GIS or Picker script loads.
+2. Share a private synthetic roadmap with the recipient test account in Google Drive. Open the link in that account's profile, continue with Google and verify Picker shows only the linked file. Cancel and check focus returns to **Select roadmap**. Reopen, select and check the read-only viewer. Repeat with a narrow viewport and check the Picker fits and its controls work.
+3. Reopen the link and connect again. The same account should retrieve directly without Picker. Update the linked file as owner and reopen to check the latest content. Try an unrelated account and a different private file ID with no app grant. Verify neither exposes content without the necessary permissions. The wrong-account Picker may show an empty view because Drive can mask an access denial as a 404.
+4. Remove recipient access in Drive and verify a later request fails, even after a previous app grant. Restore access and verify retrieval when Drive and the app grant permit it. Separately revoke OAuth consent for the test application and exercise expiry by leaving a token pending in Picker or a retry state. Record Drive's actual responses and the prompts needed to recover.
+5. In one tab, change the fragment among the public, restricted, inaccessible and malformed links. Repeat during authorization or Picker. Check that previous content clears even when the new request fails. Confirm the editor's local roadmap and publication association survive these checks.
+6. Verify CSP and referrer behavior using the shared route response policy in `public/_headers` and browser network diagnostics. The Vite development server does not serve Pages headers automatically. Relevant Google references cover [GIS CSP](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid#content_security_policy), [Picker hosting and origins](https://developers.google.com/workspace/drive/picker/guides/web-picker), and the [exact-file view](https://developers.google.com/workspace/drive/picker/reference/picker.docsview.setfileids).
+
+Keep live verification results separate from synthetic results. Stop Vite, reset or remove local test configuration, and clean up synthetic files, test sharing grants and test browser profiles when finished.

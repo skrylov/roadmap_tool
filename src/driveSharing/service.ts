@@ -2,11 +2,15 @@ import type { RoadmapSnapshot } from '../persistence';
 
 export type Account = { id: string; email: string };
 export type Authorization = { accountId: string };
-export type Publication = { fileId: string; publisher: Account; publishedAt: number };
+export type Publication = { fileId: string; publisher: Account; publishedAt: number; resourcekey?: string; config?: string };
 export type AuthFailure = 'cancelled' | 'auth-failed';
-export type WriteFailure = 'write-failed' | 'uncertain' | 'wrong-account' | 'inaccessible' | 'deleted';
+export type WriteFailure = 'write-failed' | 'uncertain' | 'wrong-account' | 'inaccessible' | 'deleted' | 'incompatible-config' | 'stale-association';
 export type ReadFailure = 'restricted' | 'per-file-required' | 'denied' | 'unavailable' | 'network' | 'invalid';
 export type Result<T, E> = { ok: true; value: T } | { ok: false; reason: E };
+
+export type OwnerService = Pick<SharingService, 'authorize' | 'identity' | 'publish' | 'update'> & {
+  isAuthorized?(authorization: Authorization): boolean;
+};
 
 export interface SharingService {
   authorize(role: 'owner' | 'recipient'): Promise<Result<Authorization, AuthFailure>>;

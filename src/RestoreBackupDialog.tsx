@@ -6,11 +6,12 @@ export function RestoreBackupDialog({ file, onCancel, onExport, onRestore }: {
   file: File;
   onCancel: () => void;
   onExport: () => void;
-  onRestore: (snapshot: RoadmapSnapshot) => boolean;
+  onRestore: (snapshot: RoadmapSnapshot) => Promise<boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [backup, setBackup] = useState<RoadmapSnapshot>();
   const [error, setError] = useState<string>();
+  const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
     const node = dialog.current;
@@ -29,7 +30,7 @@ export function RestoreBackupDialog({ file, onCancel, onExport, onRestore }: {
   return (
     <dialog ref={dialog} className="backup-dialog" aria-labelledby="restore-backup-title"
       onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}
-      onCancel={(event) => { event.preventDefault(); onCancel(); }}>
+      onCancel={(event) => { event.preventDefault(); if (!restoring) onCancel(); }}>
       <h2 id="restore-backup-title">Restore backup</h2>
       {backup && <>
         <p><strong>{backup.name ?? defaultRoadmapName}</strong></p>
@@ -39,12 +40,16 @@ export function RestoreBackupDialog({ file, onCancel, onExport, onRestore }: {
       {!backup && !error && <p role="status">Checking backup…</p>}
       {error && <p className="editor-error" role="alert">{error}</p>}
       <div className="backup-dialog-actions">
-        <button type="button" autoFocus onClick={onCancel}>{backup ? 'Cancel' : 'Close'}</button>
+        <button type="button" autoFocus disabled={restoring} onClick={onCancel}>{backup ? 'Cancel' : 'Close'}</button>
         {backup && <>
-          <button type="button" onClick={onExport}>Export current roadmap</button>
-          <button className="button-primary" type="button" onClick={() => {
-            if (!onRestore(backup)) setError('Could not save the backup to browser storage. Your current roadmap was kept.');
-          }}>Replace roadmap</button>
+          <button type="button" disabled={restoring} onClick={onExport}>Export current roadmap</button>
+          <button className="button-primary" type="button" disabled={restoring} onClick={async () => {
+            setRestoring(true);
+            if (!await onRestore(backup)) {
+              setError('Could not save the backup to browser storage. Your current roadmap was kept.');
+              setRestoring(false);
+            }
+          }}>{restoring ? 'Restoring…' : 'Replace roadmap'}</button>
         </>}
       </div>
     </dialog>

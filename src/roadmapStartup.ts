@@ -6,15 +6,16 @@ export type RoadmapStartup = {
   initial: RoadmapSnapshot;
   snapshot?: RoadmapSnapshot;
   warning?: string;
+  revision?: string;
   persist?: typeof saveRoadmap;
 };
 
 export function initializeRoadmap(access: RoadmapAccess, load = loadRoadmap): RoadmapStartup {
-  const { snapshot, warning } = whenEditable(access, load) ?? {};
+  const { snapshot, revision, warning } = whenEditable(access, load) ?? {};
   const initial: RoadmapSnapshot = snapshot ?? (warning ? {
     items: [],
     markers: [],
     includeWeekends: false, boardMode: 'Detailed', view: 'Timeline',
   } : createExampleRoadmap(new Date()));
-  return { initial, snapshot, warning, persist: whenEditable(access, () => saveRoadmap) };
+  return { initial, snapshot, revision, warning, persist: whenEditable(access, () => saveRoadmap) };
 }

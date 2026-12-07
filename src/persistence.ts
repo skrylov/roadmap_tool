@@ -5,6 +5,7 @@ import { normalizeLink } from './itemDraft';
 import { categories, type RoadmapItem } from './prototypeItems';
 
 export const storageKey = 'little-roadmap';
+export const publicationLock = 'lastrm-drive-publication';
 const version = 1;
 export const defaultRoadmapName = 'Roadmap';
 export const roadmapNameLimit = 80;
@@ -126,21 +127,80 @@ export function validateRoadmap(document: unknown): RoadmapSnapshot {
   return { items, markers, includeWeekends, boardMode, view, ...(name === undefined ? {} : { name }) };
 }
 
-export function loadRoadmap(): { snapshot?: RoadmapSnapshot; warning?: string } {
+type StoredRoadmap = { snapshot?: RoadmapSnapshot; revision?: string; warning?: string };
+
+function revisionOf(document: unknown) {
+  const revision = (document as { workspaceRevision?: unknown } | null)?.workspaceRevision;
+  return typeof revision === 'string' ? revision : '';
+}
+
+export function loadRoadmap(): StoredRoadmap {
   let raw: string | null;
   try {
     raw = window.localStorage.getItem(storageKey);
   } catch {
     return { warning: unavailable };
   }
-  if (raw === null) return {};
+  if (raw === null) return { revision: '' };
+  let revision = '';
   try {
-    return { snapshot: deserializeRoadmap(raw) };
+    const document: unknown = JSON.parse(raw);
+    revision = revisionOf(document);
+    return { snapshot: validateRoadmap(document), revision };
   } catch {
-    return { warning: unreadable };
+    return { warning: unreadable, revision };
   }
 }
 
-export function saveRoadmap(snapshot: RoadmapSnapshot) {
-  window.localStorage.setItem(storageKey, serializeRoadmap(snapshot));
+export function workspaceRevision(storage: Storage) {
+  const raw = storage.getItem(storageKey);
+  try {
+    return raw === null ? '' : revisionOf(JSON.parse(raw));
+  } catch {
+    return '';
+  }
+}
+
+export class WorkspaceReplacedError extends Error {}
+
+// Browsers without Web Locks can serialize local edits and restores with an
+// IndexedDB readwrite transaction. The workspace itself stays in localStorage.
+function saveWithoutWebLocks(write: () => string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('little-roadmap-workspace-lock', 1);
+    open.onerror = () => reject(open.error);
+    open.onupgradeneeded = () => { open.result.createObjectStore('lock'); };
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const transaction = db.transaction('lock', 'readwrite');
+        transaction.onabort = () => reject(transaction.error);
+        // Wait for this transaction's turn before touching localStorage.
+        const turn = transaction.objectStore('lock').get('workspace');
+        turn.onerror = () => reject(turn.error);
+        turn.onsuccess = () => {
+          try { resolve(write()); } catch (error) { reject(error); }
+        };
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+export async function saveRoadmap(snapshot: RoadmapSnapshot, expectedRevision: string, restore = false) {
+  const document = serializeRoadmap(snapshot);
+  function write() {
+    const storage = window.localStorage;
+    if (workspaceRevision(storage) !== expectedRevision) throw new WorkspaceReplacedError('Workspace replaced');
+    // Restore changes the local revision in the same storage write as the roadmap.
+    const revision = restore ? crypto.getRandomValues(new Uint32Array(4)).join('-') : expectedRevision;
+    storage.setItem(storageKey, revision
+      ? JSON.stringify({ ...JSON.parse(document), workspaceRevision: revision })
+      : document);
+    return revision;
+  }
+  return navigator.locks ? navigator.locks.request(publicationLock, write) : saveWithoutWebLocks(write);
 }

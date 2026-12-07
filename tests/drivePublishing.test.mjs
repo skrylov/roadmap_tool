@@ -8,7 +8,7 @@ const { googleAuthorization } = await vite.ssrLoadModule('/src/driveSharing/goog
 const { googleDriveOwner } = await vite.ssrLoadModule('/src/driveSharing/googleDrive.ts');
 const { publicationStore, publicationKey } = await vite.ssrLoadModule('/src/driveSharing/publicationStore.ts');
 const { ownerSharing } = await vite.ssrLoadModule('/src/driveSharing/owner.ts');
-const { saveRoadmap, deserializeRoadmap, serializeRoadmap, storageKey } = await vite.ssrLoadModule('/src/persistence.ts');
+const { loadRoadmap, saveRoadmap, deserializeRoadmap, serializeRoadmap, storageKey, workspaceRevision, publicationLock, WorkspaceReplacedError } = await vite.ssrLoadModule('/src/persistence.ts');
 
 const snapshot = {
   name: 'Synthetic roadmap', items: [], markers: [], includeWeekends: false, boardMode: 'Detailed', view: 'Board',
@@ -79,8 +79,8 @@ function fixture() {
     if (remote.getStatus) return new Response(null, { status: remote.getStatus });
     return file ? Response.json(file) : new Response(null, { status: 404 });
   }
-  const store = publicationStore(storage);
-  const service = (identity = config) => googleDriveOwner(auth, identity, publicationStore(storage), locks, fetchDrive);
+  const store = publicationStore(storage, workspaceRevision(storage));
+  const service = (identity = config) => googleDriveOwner(auth, identity, publicationStore(storage, workspaceRevision(storage)), locks, fetchDrive);
   return { values, storage, requests, remote, auth, store, service };
 }
 
@@ -242,22 +242,108 @@ test('AC-04 and AC-07: an unconfirmed update preserves metadata and never blindl
 
 test('AC-05: restore changes the workspace identity atomically and leaves portable JSON unchanged', async (t) => {
   const { service, storage, store, values } = fixture();
-  globalThis.window = { localStorage: storage };
-  t.after(() => { delete globalThis.window; });
+  editorStorage(t, storage);
   const owner = service();
   const token = (await owner.authorize()).value;
   const publication = (await owner.publish(token, snapshot)).value;
-  saveRoadmap({ ...snapshot, name: 'Renamed' });
-  assert.deepEqual(publicationStore(storage).read().publication, publication);
+  const revision = loadRoadmap().revision;
+  await saveRoadmap({ ...snapshot, name: 'Renamed' }, revision);
+  assert.deepEqual(publicationStore(storage, revision).read().publication, publication);
   const write = storage.setItem;
   storage.setItem = () => { throw new Error('Quota'); };
-  assert.throws(() => saveRoadmap(snapshot, true), /Quota/);
+  await assert.rejects(saveRoadmap(snapshot, revision, true), /Quota/);
   assert.deepEqual(store.read().publication, publication);
   storage.setItem = write;
-  saveRoadmap(snapshot, true);
-  assert.deepEqual(publicationStore(storage).read(), {});
+  const restored = await saveRoadmap(snapshot, revision, true);
+  assert.deepEqual(publicationStore(storage, restored).read(), {});
   assert.throws(() => store.read(), /Workspace replaced/);
   assert.deepEqual(deserializeRoadmap(values.get(storageKey)), snapshot);
   assert.notEqual(values.get(storageKey), values.get(publicationKey));
   assert.doesNotMatch(serializeRoadmap(snapshot), /workspaceRevision|publisher|fileId/);
+});
+
+function editorStorage(t, storage) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let queue = Promise.resolve();
+  globalThis.window = { localStorage: storage };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: {
+      request(name, callback) {
+        assert.equal(name, publicationLock);
+        const turn = queue.then(callback);
+        queue = turn.catch(() => {});
+        return turn;
+      },
+    },
+  } });
+  t.after(() => {
+    delete globalThis.window;
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete globalThis.navigator;
+  });
+}
+
+test('AC-05: restore waits for an autosave already performing its revision check', async (t) => {
+  const { storage, values, store, service } = fixture();
+  editorStorage(t, storage);
+  const openRevision = loadRoadmap().revision;
+  const owner = service();
+  const token = (await owner.authorize()).value;
+  await owner.publish(token, snapshot);
+
+  const read = storage.getItem;
+  const write = storage.setItem;
+  const savedNames = [];
+  let restore;
+  storage.getItem = (key) => {
+    const raw = read(key);
+    if (key === storageKey && !restore) {
+      // The other tab starts a restore between this tab's revision read and write.
+      restore = saveRoadmap({ ...snapshot, name: 'Restored backup' }, openRevision, true);
+    }
+    return raw;
+  };
+  storage.setItem = (key, value) => {
+    if (key === storageKey) savedNames.push(deserializeRoadmap(value).name);
+    write(key, value);
+  };
+
+  await saveRoadmap({ ...snapshot, name: 'Autosave in progress' }, openRevision);
+  assert.ok(restore);
+  const restoredRevision = await restore;
+  assert.notEqual(restoredRevision, openRevision);
+  assert.deepEqual(savedNames, ['Autosave in progress', 'Restored backup']);
+  assert.equal(deserializeRoadmap(values.get(storageKey)).name, 'Restored backup');
+  assert.deepEqual(publicationStore(storage, restoredRevision).read(), {});
+  assert.throws(() => store.read(), /Workspace replaced/);
+});
+
+test('AC-05: a stale editor cannot save across or after restore or adopt a new publication', async (t) => {
+  const { storage, remote, service } = fixture();
+  editorStorage(t, storage);
+  const staleEditor = loadRoadmap();
+  const oldOwner = service();
+  const oldToken = (await oldOwner.authorize()).value;
+  const previous = (await oldOwner.publish(oldToken, snapshot)).value;
+
+  const restore = saveRoadmap({ ...snapshot, name: 'Restored backup' }, staleEditor.revision, true);
+  const pendingEdit = saveRoadmap({ ...snapshot, name: 'Queued stale edit' }, staleEditor.revision);
+  await assert.rejects(pendingEdit, WorkspaceReplacedError);
+  const restoredRevision = await restore;
+  assert.equal(loadRoadmap().revision, restoredRevision);
+  assert.deepEqual(publicationStore(storage, restoredRevision).read(), {});
+
+  // The stale tab stays bound to its load revision, even if its owner module
+  // is initialized after the restored workspace establishes an association.
+  publicationStore(storage, restoredRevision).write({
+    publication: { ...previous, fileId: 'new-publication' },
+  });
+  const lateStore = publicationStore(storage, staleEditor.revision);
+  assert.throws(() => lateStore.read(), /Workspace replaced/);
+  assert.throws(() => lateStore.write({ publication: previous }), /Workspace replaced/);
+  await assert.rejects(saveRoadmap({ ...snapshot, name: 'Later stale edit' }, staleEditor.revision), WorkspaceReplacedError);
+  assert.equal((await oldOwner.update(oldToken, previous, snapshot)).ok, false);
+  assert.equal(remote.uploads.length, 1);
+  assert.equal(loadRoadmap().snapshot.name, 'Restored backup');
+  assert.equal(publicationStore(storage, restoredRevision).read().publication.fileId, 'new-publication');
 });

@@ -20,7 +20,7 @@ Tests use Node's built-in test runner and assertions, with Vite's `ssrLoadModule
 - `tests/persistence.test.mjs`: roadmap schema, startup behaviour, example data and backup handling.
 - `tests/sharedRoadmap.test.mjs`: shared-route parsing, shared loading, local workspace isolation and failure handling.
 - `tests/drive.test.mjs`: Drive provider and endpoint behaviour.
-- `tests/drivePublishing.test.mjs`: Increment 2 AC-01–AC-08 with synthetic GIS, Drive and storage responses covering scope, identity, same-file updates, restore, concurrency and uncertain writes.
+- `tests/drivePublishing.test.mjs`: Increment 2 AC-01–AC-08 with synthetic GIS, Drive and storage responses covering scope, identity, same-file updates, restore, autosave around cross-tab restore, stale editors and uncertain writes.
 - `tests/driveSharing.test.mjs`: mock owner and recipient transitions, duplicate-submission guards, same-file updates, publication recovery, Picker and retrieval error classification.
 
 ## Verification scope

@@ -7,14 +7,14 @@ export { OwnerSharingDialog } from './SharingDialog';
 
 export type DriveOwnerConfig = { clientId: string; pickerKey: string; projectNumber: string };
 
-export function createOwner(config: DriveOwnerConfig) {
+export function createOwner(config: DriveOwnerConfig, revision: string) {
   // A Picker key rotation does not change the owner OAuth client or Drive app.
   const identity = JSON.stringify([location.origin, config.clientId, config.projectNumber]);
   const auth = googleAuthorization(config.clientId);
   const initial: OwnerState = {};
 
   try {
-    const store = publicationStore(localStorage);
+    const store = publicationStore(localStorage, revision);
     const { publication, attempt } = store.read();
     initial.publication = publication;
     initial.uncertain = Boolean(attempt);

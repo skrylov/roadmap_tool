@@ -7,7 +7,7 @@ import type { RoadmapItem } from './prototypeItems';
 import { Board, type BoardMode } from './Board';
 import { RoadmapTimeline } from './RoadmapTimeline';
 import { reorderItem } from './reorder';
-import { defaultRoadmapName, publicationLock, roadmapNameLimit, writeWarning, type RoadmapSnapshot } from './persistence';
+import { defaultRoadmapName, roadmapNameLimit, WorkspaceReplacedError, writeWarning, type RoadmapSnapshot } from './persistence';
 import { whenEditable, type RoadmapAccess } from './roadmapAccess';
 import { initializeRoadmap, type RoadmapStartup } from './roadmapStartup';
 import { loadSharedRoadmap, sharedRoadmapId } from './sharedRoadmap';
@@ -34,7 +34,7 @@ type DevSharing = typeof import('./driveSharing/devSharing');
 declare const __DRIVE_SHARING_DEV__: boolean;
 declare const __DRIVE_OWNER_CONFIG__: DriveOwnerConfig | null;
 type OwnerUI = Pick<typeof import('./driveSharing/realSharing'), 'OwnerSharingDialog'> & {
-  createOwner: () => ReturnType<DevSharing['createOwner']>;
+  createOwner: (revision: string) => ReturnType<DevSharing['createOwner']>;
   persistent?: boolean;
 };
 
@@ -50,14 +50,15 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
   const [markers, setMarkers] = useState<Marker[]>(startup.initial.markers);
   const [includeWeekends, setIncludeWeekends] = useState(startup.initial.includeWeekends);
   const [storageWarning, setStorageWarning] = useState(startup.warning);
-  const lastSaved = useRef(startup.snapshot);
+  const workspaceRevision = useRef(startup.revision ?? '');
+  const lastScheduledSave = useRef(startup.snapshot);
   const moreOptions = useRef<HTMLDetailsElement>(null);
   const backupInput = useRef<HTMLInputElement>(null);
   const [backupFile, setBackupFile] = useState<File>();
   const [backupStatus, setBackupStatus] = useState('');
   const [timelineRevision, setTimelineRevision] = useState(0);
   const [shareOpen, setShareOpen] = useState(false);
-  const [shareOwner, setShareOwner] = useState(() => sharing?.createOwner());
+  const [shareOwner, setShareOwner] = useState(() => sharing?.createOwner(workspaceRevision.current));
 
   const updateItems = useCallback((update: SetStateAction<RoadmapItem[]>) => {
     whenEditable(access, () => setItems(update));
@@ -78,19 +79,25 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
 
   useEffect(() => {
     if (!editable || !persist) return;
-    const previous = lastSaved.current;
+    const previous = lastScheduledSave.current;
     if (!previous && startup.warning) return;
     if (previous?.items === items && previous.markers === markers && previous.includeWeekends === includeWeekends &&
       previous.boardMode === boardMode && previous.view === view && (previous.name ?? defaultRoadmapName) === roadmapName) return;
 
     const snapshot = { name: roadmapName, items, markers, includeWeekends, boardMode, view };
-    try {
-      persist(snapshot);
-      lastSaved.current = snapshot;
-      setStorageWarning(undefined);
-    } catch {
-      setStorageWarning(writeWarning);
-    }
+    lastScheduledSave.current = snapshot;
+    void persist(snapshot, workspaceRevision.current).then(
+      () => {
+        if (lastScheduledSave.current === snapshot) setStorageWarning(undefined);
+      },
+      (error: unknown) => {
+        if (lastScheduledSave.current === snapshot) {
+          setStorageWarning(error instanceof WorkspaceReplacedError
+            ? 'The roadmap was restored in another tab. Export any unsaved changes before reloading.'
+            : writeWarning);
+        }
+      },
+    );
   }, [editable, persist, items, markers, includeWeekends, boardMode, view, roadmapName, startup.warning]);
 
   function finishRename(saveName: boolean, restoreFocus = false) {
@@ -183,16 +190,12 @@ function App({ access, startup, sharing }: { access: RoadmapAccess; startup: Roa
   async function restoreBackup(snapshot: RoadmapSnapshot) {
     if (!editable || !persist) return false;
     try {
-      if (navigator.locks) {
-        await navigator.locks.request(publicationLock, () => persist(snapshot, true));
-      } else {
-        persist(snapshot, true);
-      }
+      workspaceRevision.current = await persist(snapshot, workspaceRevision.current, true);
     } catch {
       return false;
     }
-    if (sharing?.persistent) setShareOwner(sharing.createOwner());
-    lastSaved.current = snapshot;
+    if (sharing?.persistent) setShareOwner(sharing.createOwner(workspaceRevision.current));
+    lastScheduledSave.current = snapshot;
     setRoadmapName(snapshot.name ?? defaultRoadmapName);
     setItems(snapshot.items);
     setMarkers(snapshot.markers);
@@ -396,7 +399,7 @@ async function start() {
       } else if (__DRIVE_OWNER_CONFIG__ && (!__DRIVE_SHARING_DEV__ || location.origin === 'http://localhost:5173')) {
         const config = __DRIVE_OWNER_CONFIG__;
         const real = await import('./driveSharing/realSharing');
-        ownerUI = { ...real, createOwner: () => real.createOwner(config), persistent: true };
+        ownerUI = { ...real, createOwner: (revision) => real.createOwner(config, revision), persistent: true };
       }
     }
     root.render(<App access={access} startup={initializeRoadmap(access)} sharing={ownerUI} />);

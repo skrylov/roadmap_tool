@@ -12,9 +12,7 @@ export function isAccount(value: unknown): value is Account {
     typeof account.email === 'string' && /^[^\s@]+@[^\s@]+$/.test(account.email);
 }
 
-export function publicationStore(storage: Storage) {
-  const revision = workspaceRevision(storage);
-
+export function publicationStore(storage: Storage, revision: string) {
   return {
     read(): PublicationRecord {
       if (workspaceRevision(storage) !== revision) throw new Error('Workspace replaced');

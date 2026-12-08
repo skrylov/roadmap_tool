@@ -40,7 +40,8 @@ function fixture() {
       return { ok: true, value: { value: 'synthetic-memory-token', expiresAt: Date.now() + 60_000 } };
     },
   };
-  let file;
+  const files = new Map();
+  let generated = 0;
   let time = Date.UTC(2026, 11, 7);
   const remote = {
     account,
@@ -56,7 +57,9 @@ function fixture() {
     assert.equal(init.redirect, 'error');
     const { pathname } = new URL(url);
     if (pathname.endsWith('/about')) return Response.json({ user: remote.account });
-    if (pathname.endsWith('/generateIds')) return Response.json({ ids: [id] });
+    if (pathname.endsWith('/generateIds')) {
+      return Response.json({ ids: [generated++ === 0 ? id : `${id}-${generated}`] });
+    }
     if (init.method === 'POST' || init.method === 'PATCH') {
       const [, meta, roadmap] = init.body.split(/\r\n\r\n/);
       const metadata = JSON.parse(meta.split('\r\n--')[0]);
@@ -64,25 +67,120 @@ function fixture() {
       remote.uploads.push({ metadata, payload, method: init.method, pathname });
       const result = await remote.beforeUpload?.();
       if (result) return result;
-      if (init.method === 'POST') assert.equal(metadata.id, id);
-      else {
-        assert.equal(pathname, `/upload/drive/v3/files/${id}`);
-        assert.equal(init.headers['X-Goog-Drive-Resource-Keys'], `${id}/${resourcekey}`);
+      const fileId = init.method === 'POST' ? metadata.id : pathname.split('/').at(-1);
+      if (init.method === 'PATCH') {
+        assert.ok(files.has(fileId));
+        assert.equal(init.headers['X-Goog-Drive-Resource-Keys'], `${fileId}/${resourcekey}`);
       }
-      file = { id, resourceKey: resourcekey, modifiedTime: new Date(++time).toISOString(),
+      const file = { id: fileId, resourceKey: resourcekey, modifiedTime: new Date(++time).toISOString(),
         trashed: false, mimeType: 'application/json', appProperties: metadata.appProperties,
         capabilities: { canEdit: true } };
+      files.set(fileId, file);
       await remote.afterUpload?.();
       return Response.json(file);
     }
-    assert.equal(pathname, `/drive/v3/files/${id}`);
+    const file = files.get(pathname.split('/').at(-1));
     if (remote.getStatus) return new Response(null, { status: remote.getStatus });
     return file ? Response.json(file) : new Response(null, { status: 404 });
   }
   const store = publicationStore(storage, workspaceRevision(storage));
   const service = (identity = config) => googleDriveOwner(auth, identity, publicationStore(storage, workspaceRevision(storage)), locks, fetchDrive);
-  return { values, storage, requests, remote, auth, store, service };
+  return { values, storage, requests, remote, auth, store, service, files };
 }
+
+test('Disconnect AC-03–05: persist a local-only disconnect and publish independently with the active session', async () => {
+  const { service, store, requests, files, remote, storage } = fixture();
+  storage.setItem(storageKey, serializeRoadmap(snapshot));
+  const controller = ownerSharing(service(), {});
+  await controller.submit(snapshot);
+  await controller.submit(snapshot);
+  const previous = controller.snapshot().publication;
+  const oldFile = files.get(previous.fileId);
+  const count = requests.length;
+  assert.equal(await controller.disconnect(), true);
+  assert.equal(requests.length, count);
+  assert.deepEqual(deserializeRoadmap(storage.getItem(storageKey)), snapshot);
+  assert.equal(controller.snapshot().account.id, account.permissionId);
+  assert.equal(controller.snapshot().publication, undefined);
+  assert.equal(publicationStore(storage, workspaceRevision(storage)).read().publication, undefined);
+  await controller.submit(snapshot);
+  assert.notEqual(controller.snapshot().publication.fileId, previous.fileId);
+  assert.equal(files.get(previous.fileId), oldFile);
+  assert.deepEqual(remote.uploads.map(({ method }) => method), ['POST', 'POST']);
+  assert.equal(requests.filter(({ url }) => url.includes('/about')).length, 1);
+});
+
+test('Disconnect AC-05: stale published and unpublished tabs cannot write after a disconnect', async () => {
+  const { service, store, requests, auth } = fixture();
+  const staleUnpublished = service();
+  const staleAuth = (await staleUnpublished.authorize()).value;
+  const writer = service();
+  const publication = (await writer.publish((await writer.authorize()).value, snapshot)).value;
+  const stalePublished = ownerSharing(service(), { publication });
+  const request = auth.request;
+  let finishAuthorization;
+  auth.request = () => new Promise((resolve) => { finishAuthorization = resolve; });
+  const update = stalePublished.submit(snapshot);
+  const before = requests.length;
+  assert.equal((await writer.disconnect(publication)).ok, true);
+  assert.equal(requests.length, before);
+  finishAuthorization(await request());
+  await update;
+  assert.match(stalePublished.snapshot().error, /another tab/);
+  const after = requests.length;
+  assert.deepEqual(await staleUnpublished.publish(staleAuth, snapshot), { ok: false, reason: 'stale-association' });
+  assert.deepEqual(await service().disconnect(publication), { ok: false, reason: 'stale-association' });
+  assert.equal(requests.length, after);
+  assert.equal(store.read().publication, undefined);
+});
+
+test('Disconnect AC-05: pending and uncertain writes block disconnect even in a different tab', async () => {
+  const { service, store, remote, requests } = fixture();
+  const publisher = ownerSharing(service(), {});
+  await publisher.submit(snapshot);
+  await publisher.submit(snapshot);
+  const publication = publisher.snapshot().publication;
+  const otherTab = ownerSharing(service(), { publication });
+  let uploadStarted;
+  const started = new Promise((resolve) => { uploadStarted = resolve; });
+  let failUpload;
+  remote.beforeUpload = () => new Promise((_, reject) => {
+    failUpload = reject;
+    uploadStarted();
+  });
+  const update = publisher.submit(snapshot);
+  await started;
+  const count = requests.length;
+  assert.equal(await publisher.disconnect(), false);
+  assert.equal(await otherTab.disconnect(), false);
+  assert.match(otherTab.snapshot().error, /Another tab/);
+  failUpload(new Error('Lost connection'));
+  await update;
+  const pending = store.read();
+  assert.ok(pending.attempt);
+  assert.equal(await otherTab.disconnect(), false);
+  assert.equal(otherTab.snapshot().uncertain, true);
+  assert.deepEqual(store.read(), pending);
+  assert.equal(requests.length, count);
+});
+
+test('Disconnect AC-05: storage failure preserves the confirmed association and allows a local retry', async () => {
+  const { service, store, storage, requests } = fixture();
+  const writer = service();
+  const publication = (await writer.publish((await writer.authorize()).value, snapshot)).value;
+  const controller = ownerSharing(service(), { publication });
+  const count = requests.length;
+  const setItem = storage.setItem;
+  storage.setItem = () => { throw new Error('Quota'); };
+  assert.equal(await controller.disconnect(), false);
+  assert.deepEqual(controller.snapshot().publication, publication);
+  assert.deepEqual(store.read().publication, publication);
+  assert.match(controller.snapshot().error, /Couldn't disconnect/);
+  storage.setItem = setItem;
+  assert.equal(await controller.disconnect(), true);
+  assert.equal(store.read().publication, undefined);
+  assert.equal(requests.length, count);
+});
 
 test('AC-01: GIS requests just drive.file from the gesture and classifies cancellation, failure, and scope mismatch', async (t) => {
   let oauthConfig;

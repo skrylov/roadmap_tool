@@ -15,10 +15,12 @@ export function createOwner(config: DriveOwnerConfig, revision: string) {
 
   try {
     const store = publicationStore(localStorage, revision);
-    const { publication, attempt } = store.read();
+    const service = googleDriveOwner(auth, identity, store, navigator.locks);
+    const { publication, attempt } = service.initialRecord;
     initial.publication = publication;
     initial.uncertain = Boolean(attempt);
     const target = attempt ?? publication;
+    if (navigator.locks) auth.prepare();
     if (target && target.config !== identity) {
       initial.blocked = true;
       initial.error = configError;
@@ -26,16 +28,16 @@ export function createOwner(config: DriveOwnerConfig, revision: string) {
       initial.blocked = true;
       initial.error = "Couldn't prepare Google Drive sharing in this browser.";
     } else {
-      auth.prepare();
       if (attempt) initial.error = uncertainError;
     }
-    return ownerSharing(googleDriveOwner(auth, identity, store, navigator.locks), initial, attempt?.publisher);
+    return ownerSharing(service, initial, attempt?.publisher);
   } catch {
     return ownerSharing({
       async authorize() { return { ok: false, reason: 'auth-failed' }; },
       async identity() { return { ok: false, reason: 'auth-failed' }; },
       async publish() { return { ok: false, reason: 'write-failed' }; },
       async update() { return { ok: false, reason: 'write-failed' }; },
+      async disconnect() { return { ok: false, reason: 'write-failed' }; },
     }, { blocked: true, error: "Couldn't read Google Drive publication details from browser storage." });
   }
 }

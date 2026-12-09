@@ -40,6 +40,9 @@ export default defineConfig(({ command, isPreview, mode }) => {
     ? loadEnv(mode, process.cwd(), 'GOOGLE_DRIVE_API_KEY').GOOGLE_DRIVE_API_KEY : undefined;
   return {
     plugins: serverKey ? [localDriveEndpoint(serverKey)] : [],
+    build: {
+      rolldownOptions: { input: ['index.html', 'privacy.html', 'terms.html'] },
+    },
     define: {
       __DRIVE_SHARING_DEV__: JSON.stringify(command === 'serve' && !isPreview),
       __DRIVE_OWNER_CONFIG__: JSON.stringify(sharing),

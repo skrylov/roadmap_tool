@@ -26,6 +26,8 @@ Tests use Node's built-in test runner and assertions, with Vite's `ssrLoadModule
 
 ## Verification scope
 
+For legal-page changes (Increment 5 AC-01–AC-03), run `npm run build` and `npx vite preview`. Open `/privacy` and `/terms` directly and reload both in a browser without signing in. Compare the rendered copy, headings and link destinations to the approved documents. Check desktop and narrow layouts, including Tab and Enter navigation through the app footer links and the return link.
+
 These tests primarily exercise data and retrieval logic. They do not constitute full browser-level verification of the React interface.
 
 For changes affecting interactions, verify the affected behaviour in a browser using representative data and viewport sizes. Include relevant regression checks for Board, Timeline, editors and persistence. Use synthetic data for sharing checks; live hosting and external-service behaviour require separate verification.

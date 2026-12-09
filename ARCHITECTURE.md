@@ -54,6 +54,8 @@ Disconnect uses the same browser lock as publishing and requires the stored asso
 
 ## Deployment
 
+The public Privacy Policy and Terms of Service are standalone HTML entries in the Vite build. Cloudflare Pages serves the generated `privacy.html` and `terms.html` at `/privacy` and `/terms` via its extensionless HTML routing. They share the app stylesheet and render without starting the editor or shared viewer.
+
 The application is hosted on Cloudflare Pages with a Pages Function for Drive retrieval. Vite produces the static build. Repository-side routing and response-header configuration are in `public/_routes.json` and `public/_headers`.
 
 The hosting platform is established project context. Live deployment settings are not independently established by these files. Do not infer production configuration from the source alone.
